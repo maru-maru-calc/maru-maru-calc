@@ -1,13 +1,16 @@
 // The number pad of the practice modes and the written calculation shown above it.
+import { useRef } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
-import { FEEDBACK_TICK_MS, LONG_FORM_QUESTION_TRANSITION_MS } from '@/components/marumaru/constants';
+import { LONG_FORM_QUESTION_TRANSITION_MS } from '@/components/marumaru/constants';
 import { clamp } from '@/components/marumaru/field-layout';
 import { buildLongFormRows, padLongFormCells } from '@/components/marumaru/long-form-rows';
 import { styles } from '@/components/marumaru/styles';
 import type { LongFormProblem } from '@/components/marumaru/types';
-import { useTick, useTickUntil } from '@/game/use-tick';
 import { a11yLabel } from '@/i18n/a11y-label';
+import { fadeTo, placeAt } from '@/motion/move';
+import { Shaking } from '@/motion/shaking';
+import { useDrawnByFrame, useIsBefore } from '@/motion/use-frame';
 
 function LongFormGoalTitle({
   problem,
@@ -24,24 +27,25 @@ function LongFormGoalTitle({
   isWrong: boolean;
   maxWidth: number;
 }) {
-  // A new question settles in over a moment; after that this clock stops.
-  const transitionTick = useTickUntil(FEEDBACK_TICK_MS, questionChangedAt + LONG_FORM_QUESTION_TRANSITION_MS);
-  const transition = 1 - clamp((transitionTick - questionChangedAt) / LONG_FORM_QUESTION_TRANSITION_MS, 0, 1);
-  const feedbackTick = useTick(FEEDBACK_TICK_MS, isWrong);
+  // A new question settles in over a moment: a little too big and pale at first, then as it is.
+  // The written sum is moved where it stands for that, and the frames stop when it has settled.
+  const bodyRef = useRef<View>(null);
+  useDrawnByFrame((now) => {
+    const transition = 1 - clamp((now - questionChangedAt) / LONG_FORM_QUESTION_TRANSITION_MS, 0, 1);
+    placeAt(bodyRef.current, -11, 0, 1 + transition * 0.045);
+    fadeTo(bodyRef.current, 0.78 + (1 - transition) * 0.22);
+  }, useIsBefore(questionChangedAt + LONG_FORM_QUESTION_TRANSITION_MS));
   const answerText = input || '?';
   const hasInput = input.length > 0;
   const promptText = `${problem.left} ${problem.operator} ${problem.right} = ${answerText}`;
   const rows = buildLongFormRows(problem, answerText, hasInput, stepIndex);
   const columnCount = Math.max(...rows.map((row) => row.cells.length), 1);
   const cellSize = Math.max(24, Math.min(30, Math.floor((maxWidth - 58) / Math.max(columnCount, 3))));
-  const transitionScale = 1 + transition * 0.045;
-  const transitionOpacity = 0.78 + (1 - transition) * 0.22;
-  const wrongOffset = isWrong ? Math.sin(feedbackTick / 34) * 3 : 0;
 
   return (
     <View testID="long-form-panel" style={[styles.longFormPanel, { maxWidth }]}>
       <Text testID="long-form-question-prompt" style={styles.hiddenMetric}>{promptText}</Text>
-      <View style={[styles.longFormBody, { opacity: transitionOpacity, transform: [{ translateX: -11 }, { scale: transitionScale }] }]}>
+      <View ref={bodyRef} style={styles.longFormBody}>
         {rows.map((row) => (
           <View key={row.id} style={styles.longFormRow}>
             <View style={[
@@ -63,15 +67,17 @@ function LongFormGoalTitle({
               { width: cellSize * columnCount },
             ]}>
               {padLongFormCells(row.cells, columnCount).map((cell, index) => (
-                <View
+                <Shaking
                   key={`${row.id}-${index}`}
+                  // A wrong answer shakes where the player is writing.
+                  isShaking={Boolean(cell.isActive) && isWrong}
+                  reach={3}
                   style={[
                     styles.longFormCell,
                     { width: cellSize, height: row.isGuide ? Math.max(16, cellSize * 0.66) : cellSize },
                     cell.isActive && styles.longFormActiveCell,
                     cell.isActive && cell.isUnknown && styles.longFormActiveUnknownCell,
                     cell.isActive && isWrong && styles.longFormWrongCell,
-                    cell.isActive && isWrong && { transform: [{ translateX: wrongOffset }] },
                   ]}
                 >
                   <Text style={[
@@ -82,7 +88,7 @@ function LongFormGoalTitle({
                     {cell.value}
                   </Text>
                   {cell.isStruck ? <View pointerEvents="none" style={styles.longFormStrike} /> : null}
-                </View>
+                </Shaking>
               ))}
             </View>
           </View>

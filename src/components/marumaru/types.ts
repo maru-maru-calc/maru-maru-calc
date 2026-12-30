@@ -74,7 +74,6 @@ export type DivisionSplitAnimation = {
   divisor: number;
   sign: BeadSign;
   startedAt: number;
-  progress: number;
 };
 
 export type DivisionFailedAnimation = {

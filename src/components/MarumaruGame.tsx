@@ -859,7 +859,6 @@ export function MarumaruGame({
         divisor: bubble.count,
         sign: resultSign,
         startedAt: Date.now(),
-        progress: 0,
       });
 
       expressionTotalRef.current = remainingTotal + quotient * resultSign;
@@ -1852,13 +1851,10 @@ export function MarumaruGame({
         return;
       }
 
-      const progress = clamp((now - divisionSplitAnimation.startedAt) / DIVISION_SPLIT_ANIMATION_MS, 0, 1);
-      if (progress >= 1) {
+      // The overlay moves by itself; here it is only taken away when its time is up.
+      if (now - divisionSplitAnimation.startedAt >= DIVISION_SPLIT_ANIMATION_MS) {
         setDivisionSplitAnimation(undefined);
-        return;
       }
-
-      setDivisionSplitAnimation((current) => (current ? { ...current, progress } : undefined));
     },
     [divisionSplitAnimation],
   );

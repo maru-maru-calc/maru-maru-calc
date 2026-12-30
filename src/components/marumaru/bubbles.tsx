@@ -4,7 +4,7 @@ import { PanResponder, Pressable, View } from 'react-native';
 
 import { BeadView, BubbleNumberBadge } from '@/components/marumaru/beads';
 import { useBoardScale } from '@/components/marumaru/board-viewport';
-import { BACKGROUND_BUBBLE_TICK_MS, TAP_DRIFT_TO_BURST_THRESHOLD } from '@/components/marumaru/constants';
+import { TAP_DRIFT_TO_BURST_THRESHOLD } from '@/components/marumaru/constants';
 import {
   getEntityRadius,
   getMultiplierBubbleParts,
@@ -15,8 +15,10 @@ import { styles } from '@/components/marumaru/styles';
 import type { BackgroundBubbleSpec, PendingBubble } from '@/components/marumaru/types';
 import { HAS_WATER_TAPS, useWaterTaps } from '@/components/use-water-taps';
 import { BeadSign } from '@/game/types';
-import { useTick } from '@/game/use-tick';
 import { a11yLabel } from '@/i18n/a11y-label';
+import { fadeTo, placeAt } from '@/motion/move';
+import { motionStyles } from '@/motion/styles';
+import { useDrawnByFrame, useParts } from '@/motion/use-frame';
 
 export const NO_BACKGROUND_BUBBLES: BackgroundBubbleSpec[] = [];
 
@@ -26,6 +28,10 @@ export const NO_BACKGROUND_BUBBLES: BackgroundBubbleSpec[] = [];
  * They are drawn in front of everything, but a press goes through them: a tap on an operator or on
  * a number bubble must reach it even while a decorative bubble is passing over it. A bubble pops
  * when plain water is tapped where it is (see `useWaterTaps`).
+ *
+ * The bubbles are drawn once. After that each one is moved where it stands, on every frame, so
+ * the drift is as smooth as the screen allows and draws nothing again: not the game around the
+ * layer, and not the layer either.
  */
 export function BackgroundBubbleLayer({
   bubbles,
@@ -40,13 +46,25 @@ export function BackgroundBubbleLayer({
   bubbleStarts: Record<string, number>;
   onPop: (bubbleId: string) => void;
 }) {
-  // The drift is drawn from this layer's own clock, so it never redraws the game around it.
-  const tick = useTick(BACKGROUND_BUBBLE_TICK_MS, bubbles.length > 0);
   const layerRef = useRef<View>(null);
+  const movers = useParts();
+  // The time the bubbles were last put in their places for: a tap means the bubble that is seen there.
+  const shownAtRef = useRef(0);
+
+  useDrawnByFrame((now) => {
+    shownAtRef.current = now;
+    for (const bubble of bubbles) {
+      const mover = movers.get(bubble.id);
+      const place = getBackgroundBubblePlace(bubble, bubbleStarts[bubble.id] ?? 0, now, fieldWidth, fieldHeight);
+      placeAt(mover, place.x, place.y);
+      fadeTo(mover, place.opacity * 0.78);
+    }
+  }, bubbles.length > 0);
+
   useWaterTaps(layerRef, (x, y) => {
     // The one drawn last is the one on top.
     const tapped = [...bubbles].reverse().find((bubble) => {
-      const place = getBackgroundBubblePlace(bubble, bubbleStarts[bubble.id] ?? 0, tick, fieldWidth, fieldHeight);
+      const place = getBackgroundBubblePlace(bubble, bubbleStarts[bubble.id] ?? 0, shownAtRef.current, fieldWidth, fieldHeight);
       const radius = bubble.size / 2;
       return Math.hypot(x - (place.x + radius), y - (place.y + radius)) <= radius;
     });
@@ -57,40 +75,29 @@ export function BackgroundBubbleLayer({
 
   return (
     <View ref={layerRef} pointerEvents={HAS_WATER_TAPS ? 'none' : 'box-none'} style={styles.backgroundBubbleLayer}>
-      {bubbles.map((bubble) => {
-        const place = getBackgroundBubblePlace(bubble, bubbleStarts[bubble.id] ?? 0, tick, fieldWidth, fieldHeight);
-
-        return (
-          <Pressable
-            key={bubble.id}
-            accessibilityLabel={a11yLabel('decorative bubble')}
-            accessibilityRole="button"
-            focusable={false}
-            tabIndex={-1}
-            testID={`background-bubble-${bubble.id}`}
-            onPress={() => onPop(bubble.id)}
-            style={({ pressed }) => [
-              styles.backgroundBubble,
-              pressed && styles.backgroundBubblePressed,
-              {
-                left: place.x,
-                top: place.y,
-                width: bubble.size,
-                height: bubble.size,
-                borderRadius: bubble.size / 2,
-                opacity: place.opacity * 0.78,
-              },
-            ]}
-          />
-        );
-      })}
+      {bubbles.map((bubble) => (
+        // The press target is what moves; the bubble drawn inside it is what shrinks under a press.
+        <Pressable
+          key={bubble.id}
+          ref={movers.keep(bubble.id)}
+          accessibilityLabel={a11yLabel('decorative bubble')}
+          accessibilityRole="button"
+          focusable={false}
+          tabIndex={-1}
+          testID={`background-bubble-${bubble.id}`}
+          onPress={() => onPop(bubble.id)}
+          style={[motionStyles.movedAndFaded, { width: bubble.size, height: bubble.size }]}
+        >
+          {({ pressed }) => <View style={[styles.backgroundBubble, { borderRadius: bubble.size / 2 }, pressed && styles.backgroundBubblePressed]} />}
+        </Pressable>
+      ))}
     </View>
   );
 }
 
 /** Where a decorative bubble is at this moment: its top left corner, and how far it has faded in. */
-function getBackgroundBubblePlace(bubble: BackgroundBubbleSpec, startAt: number, tick: number, fieldWidth: number, fieldHeight: number) {
-  const elapsedSeconds = Math.max(0, (tick - startAt - bubble.delay) / 1000);
+function getBackgroundBubblePlace(bubble: BackgroundBubbleSpec, startAt: number, now: number, fieldWidth: number, fieldHeight: number) {
+  const elapsedSeconds = Math.max(0, (now - startAt - bubble.delay) / 1000);
   const travel = fieldHeight + bubble.size * 3;
   const cycle = (elapsedSeconds * bubble.speed) % travel;
   const drift = Math.sin(elapsedSeconds * 0.62 + bubble.delay * 0.001) * bubble.drift;

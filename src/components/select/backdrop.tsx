@@ -7,12 +7,12 @@
 // A press goes through both layers: a tap on a button must reach it even while a bubble or a
 // creature is passing over it. A bubble pops and a creature darts away when plain water is tapped
 // where they are (see `useWaterTaps`).
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Pressable, View } from 'react-native';
 
 import { CreatureArt, getCreatureHeight } from '@/components/creature-art';
 import { useStaysPut } from '@/components/marumaru/use-stays-put';
-import { DEPTH_BUBBLE_TICK_MS, DEPTH_CREATURE_REACTION_MS } from '@/components/select/constants';
+import { DEPTH_CREATURE_REACTION_MS } from '@/components/select/constants';
 import { clamp } from '@/components/select/map-layout';
 import { styles } from '@/components/select/styles';
 import type { DepthBubbleSpec, DepthFishSpec } from '@/components/select/types';
@@ -20,10 +20,21 @@ import { HAS_WATER_TAPS, useWaterTaps } from '@/components/use-water-taps';
 import type { ValueStore } from '@/game/value-store';
 import { a11yLabel } from '@/i18n/a11y-label';
 import { usePrefersReducedMotion } from '@/layout/reduced-motion';
+import { fadeTo, placeAt } from '@/motion/move';
+import { motionStyles } from '@/motion/styles';
+import { useDrawnByFrame, useParts } from '@/motion/use-frame';
 
 // How far outside its picture a creature still takes a tap.
 const CREATURE_TAP_SLOP = 18;
+// How far above or below the screen's depth a creature is still drawn.
+const CREATURE_NEAR_DEPTH = 620;
 
+/**
+ * Everything here is drawn once and then moved where it stands, on every frame (see `@/motion`):
+ * the bubbles rise, the creatures swim, and both follow the scroll, without this component or
+ * the screen around it being drawn again. It is drawn again only when what there is to see
+ * changes: a bubble is popped, a creature is startled, or the scroll brings other creatures near.
+ */
 export function DepthBackdrop({
   width,
   height,
@@ -37,15 +48,13 @@ export function DepthBackdrop({
   onBubblePop?: () => void;
   onCreaturePress?: () => void;
 }) {
-  const scrollDepth = useSyncExternalStore(scrollDepthStore.subscribe, scrollDepthStore.get, scrollDepthStore.get);
   const prefersReducedMotion = usePrefersReducedMotion();
-  const [tick, setTick] = useState(() => Date.now());
   const [bubbleStarts, setBubbleStarts] = useState<Record<string, number>>({});
   const [creatureStarts, setCreatureStarts] = useState<Record<string, number>>({});
   // The rising bubbles and swimming creatures are decoration, so they are left out when less motion is asked for.
   const bubbles = useMemo(() => (prefersReducedMotion ? [] : getDepthBubbleSpecs(width)), [prefersReducedMotion, width]);
   const fish = useMemo(() => (prefersReducedMotion ? [] : getDepthFishSpecs()), [prefersReducedMotion]);
-  const shadeOpacity = Math.min(0.44, Math.max(0, scrollDepth / 1500) * 0.44);
+  const creatures = useCreaturesNear(fish, scrollDepthStore);
   // Both layers hold bubbles and creatures that are past the edge of the screen. If either were
   // scrolled to bring one into view, the pictures and their press targets would no longer line up.
   const behindRef = useRef<View>(null);
@@ -53,19 +62,41 @@ export function DepthBackdrop({
   useStaysPut(behindRef);
   useStaysPut(frontRef);
 
-  useEffect(() => {
-    if (prefersReducedMotion) {
-      return undefined;
+  const bubbleParts = useParts();
+  const pictureParts = useParts();
+  const targetParts = useParts();
+  // The moment everything was last put in its place for: a tap means what is seen there.
+  const shownRef = useRef({ now: 0, scrollDepth: 0 });
+
+  useDrawnByFrame((now) => {
+    const scrollDepth = scrollDepthStore.get();
+    shownRef.current.now = now;
+    shownRef.current.scrollDepth = scrollDepth;
+
+    for (const bubble of bubbles) {
+      const part = bubbleParts.get(bubble.id);
+      const place = getDepthBubblePlace(bubble, bubbleStarts[bubble.id] ?? 0, now, scrollDepth, width, height);
+      placeAt(part, place.x, place.y);
+      fadeTo(part, place.opacity * 0.74);
     }
+    for (const spec of creatures) {
+      const pose = getDepthCreaturePose(spec, width, height, now, scrollDepth, creatureStarts[spec.id]);
+      // The picture and its press target are moved alike, so the target stays on the creature while it darts away.
+      const picture = pictureParts.get(spec.id);
+      placeAt(picture, pose.x + pose.dartX, pose.y + pose.dartY, pose.scaleX, pose.scaleY, pose.turn);
+      fadeTo(picture, pose.opacity);
+      placeAt(targetParts.get(spec.id), pose.x + pose.dartX, pose.y + pose.dartY, pose.scaleX, pose.scaleY, pose.turn);
+    }
+  }, !prefersReducedMotion);
 
-    const interval = setInterval(() => setTick(Date.now()), DEPTH_BUBBLE_TICK_MS);
-    return () => clearInterval(interval);
-  }, [prefersReducedMotion]);
+  // The water gets darker with the scroll, also when nothing else moves.
+  const shadeRef = useRef<View>(null);
+  useLayoutEffect(() => {
+    const drawShade = () => fadeTo(shadeRef.current, getShadeOpacity(scrollDepthStore.get()));
+    drawShade();
+    return scrollDepthStore.subscribe(drawShade);
+  }, [scrollDepthStore]);
 
-  const creatures = fish.flatMap((spec) => {
-    const placement = getDepthCreaturePlacement(spec, width, height, tick, scrollDepth, creatureStarts[spec.id]);
-    return placement ? [{ spec, placement }] : [];
-  });
   const popBubble = (bubbleId: string) => {
     onBubblePop?.();
     setBubbleStarts((current) => ({ ...current, [bubbleId]: Date.now() }));
@@ -75,17 +106,19 @@ export function DepthBackdrop({
     setCreatureStarts((current) => ({ ...current, [creatureId]: Date.now() }));
   };
   useWaterTaps(frontRef, (x, y) => {
+    const shown = shownRef.current;
     // A creature is small and moving, so a tap near it counts. The one drawn last is the one on top.
-    const creature = [...creatures].reverse().find(({ placement }) => {
-      const { left, top, width: creatureWidth, height: creatureHeight } = placement.box;
-      return x >= left - CREATURE_TAP_SLOP && x <= left + creatureWidth + CREATURE_TAP_SLOP && y >= top - CREATURE_TAP_SLOP && y <= top + creatureHeight + CREATURE_TAP_SLOP;
+    const creature = [...creatures].reverse().find((spec) => {
+      const pose = getDepthCreaturePose(spec, width, height, shown.now, shown.scrollDepth, creatureStarts[spec.id]);
+      const creatureHeight = getCreatureHeight(spec.kind, spec.size);
+      return x >= pose.x - CREATURE_TAP_SLOP && x <= pose.x + spec.size + CREATURE_TAP_SLOP && y >= pose.y - CREATURE_TAP_SLOP && y <= pose.y + creatureHeight + CREATURE_TAP_SLOP;
     });
     if (creature) {
-      startleCreature(creature.spec.id);
+      startleCreature(creature.id);
       return;
     }
     const bubble = [...bubbles].reverse().find((spec) => {
-      const place = getDepthBubblePlace(spec, bubbleStarts[spec.id] ?? 0, tick, scrollDepth, width, height);
+      const place = getDepthBubblePlace(spec, bubbleStarts[spec.id] ?? 0, shown.now, shown.scrollDepth, width, height);
       const radius = spec.size / 2;
       return Math.hypot(x - (place.x + radius), y - (place.y + radius)) <= radius;
     });
@@ -97,8 +130,13 @@ export function DepthBackdrop({
   return (
     <>
       <View ref={behindRef} pointerEvents="none" style={styles.depthBackdropBehind}>
-        {creatures.map(({ spec, placement }) => (
-          <View key={spec.id} testID={`depth-creature-art-${spec.id}`} style={[styles.depthFish, placement.box, { opacity: placement.opacity }]}>
+        {creatures.map((spec) => (
+          <View
+            key={spec.id}
+            ref={pictureParts.keep(spec.id)}
+            testID={`depth-creature-art-${spec.id}`}
+            style={[styles.depthFish, motionStyles.movedAndFaded, { width: spec.size, height: getCreatureHeight(spec.kind, spec.size) }]}
+          >
             <CreatureArt kind={spec.kind} width={spec.size} />
           </View>
         ))}
@@ -106,35 +144,23 @@ export function DepthBackdrop({
       <View ref={frontRef} pointerEvents={HAS_WATER_TAPS ? 'none' : 'box-none'} style={styles.depthBackdrop}>
         <View pointerEvents="none" style={[styles.softPatch, styles.softPatchLeft]} />
         <View pointerEvents="none" style={[styles.softPatch, styles.softPatchBottom]} />
-        {bubbles.map((bubble) => {
-          const place = getDepthBubblePlace(bubble, bubbleStarts[bubble.id] ?? 0, tick, scrollDepth, width, height);
-
-          return (
-            <Pressable
-              key={bubble.id}
-              accessibilityLabel={a11yLabel('decorative bubble')}
-              accessibilityRole="button"
-              focusable={false}
-              tabIndex={-1}
-              testID={`depth-background-bubble-${bubble.id}`}
-              onPress={() => popBubble(bubble.id)}
-              style={[
-                styles.depthBackgroundBubble,
-                {
-                  left: place.x,
-                  top: place.y,
-                  width: bubble.size,
-                  height: bubble.size,
-                  borderRadius: bubble.size / 2,
-                  opacity: place.opacity * 0.74,
-                },
-              ]}
-            />
-          );
-        })}
-        {creatures.map(({ spec, placement }) => (
+        {bubbles.map((bubble) => (
+          <Pressable
+            key={bubble.id}
+            ref={bubbleParts.keep(bubble.id)}
+            accessibilityLabel={a11yLabel('decorative bubble')}
+            accessibilityRole="button"
+            focusable={false}
+            tabIndex={-1}
+            testID={`depth-background-bubble-${bubble.id}`}
+            onPress={() => popBubble(bubble.id)}
+            style={[styles.depthBackgroundBubble, motionStyles.movedAndFaded, { width: bubble.size, height: bubble.size, borderRadius: bubble.size / 2 }]}
+          />
+        ))}
+        {creatures.map((spec) => (
           <Pressable
             key={spec.id}
+            ref={targetParts.keep(spec.id)}
             accessibilityLabel={a11yLabel(`sea creature ${spec.kind}`)}
             accessibilityRole="button"
             focusable={false}
@@ -142,18 +168,45 @@ export function DepthBackdrop({
             hitSlop={CREATURE_TAP_SLOP}
             onPress={() => startleCreature(spec.id)}
             testID={`depth-fish-${spec.id}`}
-            style={[styles.depthFish, placement.box]}
+            style={[styles.depthFish, motionStyles.moved, { width: spec.size, height: getCreatureHeight(spec.kind, spec.size) }]}
           />
         ))}
-        <View pointerEvents="none" testID="depth-shade" style={[styles.depthShade, { opacity: shadeOpacity }]} />
+        <View ref={shadeRef} pointerEvents="none" testID="depth-shade" style={[styles.depthShade, motionStyles.faded]} />
       </View>
     </>
   );
 }
 
+/**
+ * The creatures near enough to the screen's depth to be drawn. Scrolling draws the backdrop again
+ * only when this list changes, not at every step of the scroll.
+ */
+function useCreaturesNear(fish: DepthFishSpec[], scrollDepthStore: ValueStore<number>) {
+  const getNearIds = () =>
+    fish
+      .filter((spec) => isCreatureNear(spec, scrollDepthStore.get()))
+      .map((spec) => spec.id)
+      .join(' ');
+  const nearIds = useSyncExternalStore(scrollDepthStore.subscribe, getNearIds, getNearIds);
+  return useMemo(() => {
+    const ids = new Set(nearIds.split(' '));
+    return fish.filter((spec) => ids.has(spec.id));
+  }, [fish, nearIds]);
+}
+
+/** The creatures of the surface are always there; the others only around their own depth. */
+function isCreatureNear(spec: DepthFishSpec, scrollDepth: number) {
+  return spec.depth === 0 || Math.abs(scrollDepth - spec.depth) <= CREATURE_NEAR_DEPTH;
+}
+
+/** How dark the water is at this depth: clear at the surface, darkest from 1500 down. */
+function getShadeOpacity(scrollDepth: number) {
+  return Math.min(0.44, Math.max(0, scrollDepth / 1500) * 0.44);
+}
+
 /** Where a rising bubble is at this moment: its top left corner, and how far it has faded in. */
-function getDepthBubblePlace(bubble: DepthBubbleSpec, startAt: number, tick: number, scrollDepth: number, width: number, height: number) {
-  const elapsedSeconds = Math.max(0, (tick - startAt - bubble.delay) / 1000);
+function getDepthBubblePlace(bubble: DepthBubbleSpec, startAt: number, now: number, scrollDepth: number, width: number, height: number) {
+  const elapsedSeconds = Math.max(0, (now - startAt - bubble.delay) / 1000);
   const travel = height + bubble.size * 5;
   const cycle = (elapsedSeconds * bubble.speed + scrollDepth * 0.58) % travel;
   const drift = Math.sin(elapsedSeconds * 0.58 + bubble.delay * 0.001) * bubble.drift;
@@ -165,56 +218,41 @@ function getDepthBubblePlace(bubble: DepthBubbleSpec, startAt: number, tick: num
   };
 }
 
-/** Where a creature is at this moment, or nothing while it is too far above or below to be seen. */
-function getDepthCreaturePlacement(spec: DepthFishSpec, width: number, height: number, tick: number, scrollDepth: number, reactedAt?: number) {
+/**
+ * How a creature is drawn at this moment: where it swims (its top left corner), how far a
+ * startled one has darted from there, which way it faces and how it is turned, and how solid it is.
+ */
+function getDepthCreaturePose(spec: DepthFishSpec, width: number, height: number, now: number, scrollDepth: number, reactedAt?: number) {
   const depthDistance = Math.abs(scrollDepth - spec.depth);
-  if (depthDistance > 620 && spec.depth !== 0) {
-    return null;
-  }
-
-  const elapsedSeconds = Math.max(0, (tick - spec.delay) / 1000);
+  const elapsedSeconds = Math.max(0, (now - spec.delay) / 1000);
   const travelX = width + spec.size * 5;
   const travelY = height + spec.size * 4;
   const cycleX = (elapsedSeconds * spec.speed) % travelX;
   const cycleY = (elapsedSeconds * (spec.speed * 0.42) + scrollDepth * 0.48) % travelY;
-  const x = spec.direction > 0 ? cycleX - spec.size * 2 : width - cycleX + spec.size;
-  const y = height + spec.size - cycleY + Math.sin(elapsedSeconds * 0.7 + spec.depth * 0.01) * 10;
   const depthOpacity = Math.max(0, 1 - depthDistance / 520);
   const baseOpacity = spec.depth === 0 ? 0.3 : 0.38;
-  const reaction = getDepthCreatureReaction(spec, tick, reactedAt);
+  const reaction = getDepthCreatureReaction(spec, now, reactedAt);
 
   return {
+    x: spec.direction > 0 ? cycleX - spec.size * 2 : width - cycleX + spec.size,
+    y: height + spec.size - cycleY + Math.sin(elapsedSeconds * 0.7 + spec.depth * 0.01) * 10,
+    dartX: reaction.translateX,
+    dartY: reaction.translateY,
+    // The pictures face left; one that swims to the right is turned around.
+    scaleX: (spec.direction > 0 ? -1 : 1) * reaction.flipScale * reaction.scale,
+    scaleY: reaction.scale,
+    turn: reaction.rotate,
     opacity: Math.min(spec.kind === 'angler' ? 0.96 : 0.9, baseOpacity + depthOpacity * 0.6),
-    // The picture and its press target share this, so the target stays on the creature while it darts away.
-    box: {
-      left: x,
-      top: y,
-      width: spec.size,
-      height: getCreatureHeight(spec.kind, spec.size),
-      transform: [
-        { translateX: reaction.translateX },
-        { translateY: reaction.translateY },
-        { scaleX: (spec.direction > 0 ? -1 : 1) * reaction.flipScale },
-        { scale: reaction.scale },
-        { rotate: reaction.rotate },
-      ],
-    },
   };
 }
 
-function getDepthCreatureReaction(spec: DepthFishSpec, tick: number, reactedAt?: number) {
+/** How a startled creature is thrown off its course: where to, which way round, how big, and turned by how many degrees. */
+function getDepthCreatureReaction(spec: DepthFishSpec, now: number, reactedAt?: number) {
   if (!reactedAt) {
-    return {
-      flipScale: 1,
-      isReacting: false,
-      rotate: '0deg',
-      scale: 1,
-      translateX: 0,
-      translateY: 0,
-    };
+    return CALM;
   }
 
-  const progress = clamp((tick - reactedAt) / DEPTH_CREATURE_REACTION_MS, 0, 1);
+  const progress = clamp((now - reactedAt) / DEPTH_CREATURE_REACTION_MS, 0, 1);
   const easeOut = 1 - Math.pow(1 - progress, 3);
   const fadeBack = 1 - progress;
   const fleeDirection = spec.direction > 0 ? 1 : -1;
@@ -226,8 +264,7 @@ function getDepthCreatureReaction(spec: DepthFishSpec, tick: number, reactedAt?:
   if (isPuff) {
     return {
       flipScale: 1,
-      isReacting: progress < 1,
-      rotate: `${Math.sin(progress * Math.PI * 4) * 4 * fadeBack}deg`,
+      rotate: Math.sin(progress * Math.PI * 4) * 4 * fadeBack,
       scale: 1 + Math.sin(progress * Math.PI) * 0.28,
       translateX: fleeDirection * easeOut * 10,
       translateY: -Math.sin(progress * Math.PI) * 6,
@@ -237,8 +274,7 @@ function getDepthCreatureReaction(spec: DepthFishSpec, tick: number, reactedAt?:
   if (isBob) {
     return {
       flipScale: 1,
-      isReacting: progress < 1,
-      rotate: `${Math.sin(progress * Math.PI * 5) * 8 * fadeBack}deg`,
+      rotate: Math.sin(progress * Math.PI * 5) * 8 * fadeBack,
       scale: 1 - Math.sin(progress * Math.PI) * 0.08,
       translateX: fleeDirection * Math.sin(progress * Math.PI) * 8,
       translateY: -Math.sin(progress * Math.PI) * 34,
@@ -248,8 +284,7 @@ function getDepthCreatureReaction(spec: DepthFishSpec, tick: number, reactedAt?:
   if (isDive) {
     return {
       flipScale: 1,
-      isReacting: progress < 1,
-      rotate: `${fleeDirection * Math.sin(progress * Math.PI) * -11}deg`,
+      rotate: fleeDirection * Math.sin(progress * Math.PI) * -11,
       scale: 1 - Math.sin(progress * Math.PI) * 0.1,
       translateX: fleeDirection * easeOut * 20,
       translateY: easeOut * 42,
@@ -258,13 +293,14 @@ function getDepthCreatureReaction(spec: DepthFishSpec, tick: number, reactedAt?:
 
   return {
     flipScale: isDart && progress < 0.32 ? -1 : 1,
-    isReacting: progress < 1,
-    rotate: `${fleeDirection * Math.sin(progress * Math.PI) * 8 * fadeBack}deg`,
+    rotate: fleeDirection * Math.sin(progress * Math.PI) * 8 * fadeBack,
     scale: 1,
     translateX: fleeDirection * easeOut * 92,
     translateY: Math.sin(progress * Math.PI * 2) * 10 * fadeBack,
   };
 }
+
+const CALM = { flipScale: 1, rotate: 0, scale: 1, translateX: 0, translateY: 0 };
 
 function getDepthBubbleSpecs(width: number): DepthBubbleSpec[] {
   const wideOffset = width > 520 ? 0.04 : 0;

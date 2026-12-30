@@ -41,11 +41,8 @@ export const DIVISION_SPLIT_ANIMATION_MS = 760;
 export const DIVISION_FAILED_ANIMATION_MS = 980;
 export const MULTIPLICATION_EXPANSION_HOLD_MS = 1100;
 export const PRODUCT_BUBBLE_BURST_DELAY_MS = 1250;
-export const BACKGROUND_BUBBLE_TICK_MS = 90;
-export const RESULT_TICK_MS = 90;
 export const IDLE_HINT_DELAY_MS = 2200;
 export const IDLE_HINT_PULSE_MS = 720;
-export const FEEDBACK_TICK_MS = 90;
 export const IDLE_CHECK_MS = 90;
 export const RESULT_READY_DELAY_MS = 1400;
 // でんたく and くく: after this many wrong answers to one question, the maru act the calculation out.

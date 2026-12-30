@@ -105,6 +105,18 @@ export const styles = StyleSheet.create({
     bottom: 0,
     zIndex: 60,
   },
+  // The retry / next button: its press target shows nothing itself. What is seen is the body
+  // inside it, which can swell and shrink without the target moving (see HeaderActionButton).
+  headerActionTarget: {
+    backgroundColor: 'transparent',
+  },
+  headerActionBody: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: RADIUS_LG,
+    backgroundColor: 'rgba(255, 255, 255, 0.26)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   headerNextButton: {
     backgroundColor: 'rgba(255, 255, 255, 0.9)',
     shadowColor: '#38BDF8',
@@ -117,11 +129,23 @@ export const styles = StyleSheet.create({
   },
   headerRetryButtonFailed: {
     backgroundColor: 'rgba(255, 255, 255, 0.82)',
+  },
+  // The glow around the button of a failed stage, as two shadows that are faded against each
+  // other: fading is moved by the browser, a shadow that changes would be painted again each time.
+  headerFailedGlow: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: RADIUS_LG,
     shadowColor: '#BAE6FD',
-    shadowOpacity: 0.42,
-    shadowRadius: 14,
     shadowOffset: { width: 0, height: 0 },
-    transform: [{ scale: 1.08 }],
+  },
+  headerFailedGlowFaint: {
+    shadowOpacity: 0.18,
+    shadowRadius: 8,
+  },
+  headerFailedGlowFull: {
+    shadowOpacity: 0.64,
+    shadowRadius: 24,
+    opacity: 0,
   },
   stageGameTitle: {
     flexDirection: 'row',
@@ -419,14 +443,17 @@ export const styles = StyleSheet.create({
     backgroundColor: '#C6E8F4',
     ...(Platform.OS === 'web' ? ({ touchAction: 'none' } as object) : null),
   },
+  // Both are clear until they are told how far the "try again" look has faded in (see effects.tsx).
   failedScreenVeil: {
     ...StyleSheet.absoluteFillObject,
     zIndex: 4,
     backgroundColor: 'rgba(3, 7, 18, 0.34)',
+    opacity: 0,
   },
   failedWaterOverlay: {
     zIndex: 5,
     overflow: 'hidden',
+    opacity: 0,
   },
   failedSiltCloud: {
     position: 'absolute',
@@ -485,8 +512,8 @@ export const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     zIndex: 7,
   },
+  // Not seen until its burst begins (see ClearBubbleFireworks).
   clearFireworkBubble: {
-    position: 'absolute',
     borderWidth: 2,
     borderColor: 'rgba(255, 255, 255, 0.92)',
     backgroundColor: 'rgba(14, 165, 233, 0.86)',
@@ -494,17 +521,19 @@ export const styles = StyleSheet.create({
     shadowOpacity: 0.92,
     shadowRadius: 16,
     shadowOffset: { width: 0, height: 0 },
+    opacity: 0,
   },
   clearFireworkStarfish: {
-    position: 'absolute',
+    opacity: 0,
   },
   backgroundBubbleLayer: {
     ...StyleSheet.absoluteFillObject,
     zIndex: 7,
     elevation: 7,
   },
+  // Fills its press target, which is what drifts (see BackgroundBubbleLayer).
   backgroundBubble: {
-    position: 'absolute',
+    ...StyleSheet.absoluteFillObject,
     borderWidth: 4,
     borderColor: 'rgba(125, 211, 252, 0.42)',
     backgroundColor: 'rgba(255, 255, 255, 0.28)',
@@ -514,7 +543,6 @@ export const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
   },
   backgroundBubblePressed: {
-    opacity: 0.18,
     transform: [{ scale: 0.72 }],
   },
   operatorRail: {

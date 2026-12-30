@@ -1,6 +1,5 @@
 // Sizes, timings, fonts and colours of the select screens.
 
-export const DEPTH_BUBBLE_TICK_MS = 90;
 export const DEPTH_CREATURE_REACTION_MS = 920;
 export const MAP_NODE_RADIUS = 40;
 export const MAP_BOTTOM_SPACE_AFTER_LAST_NODE = 244;
