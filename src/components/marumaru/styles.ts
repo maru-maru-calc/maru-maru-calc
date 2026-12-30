@@ -670,6 +670,14 @@ export const styles = StyleSheet.create({
     // instead: the move was lost without a sign. Only a maru being dragged (40) goes over them.
     zIndex: 8,
   },
+  // The bubble as it is drawn inside its press target: it fills the target.
+  pendingBubbleBody: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+  },
   pendingBubbleHintRing: {
     position: 'absolute',
     left: -5,

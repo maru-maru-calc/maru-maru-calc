@@ -11,8 +11,14 @@ export type BeadEntity = {
   count: number;
   sign: BeadSign;
   role: BeadRole;
+  /** When it came to be, on the field's own clock (see field-simulation). */
   createdAt: number;
   body: Matter.Body;
+  /**
+   * Where its middle was one step of the field ago. A screen that draws between two steps shows
+   * the maru between there and where its body is now.
+   */
+  cameFrom: { x: number; y: number };
 };
 
 export type PendingBubble = {

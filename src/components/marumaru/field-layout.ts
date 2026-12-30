@@ -51,15 +51,35 @@ export function getFieldSize({ width, height, arrangement }: Pick<BoardViewport,
 }
 
 export function clampEntityX(entity: Pick<BeadEntity, 'value' | 'count' | 'body'>, fieldWidth: number) {
-  const radius = getEntityRadius(entity.value, entity.count);
-  return clamp(entity.body.position.x, radius + FIELD_ENTITY_INSET, fieldWidth - radius - FIELD_ENTITY_INSET);
+  return clampMaruX(getEntityRadius(entity.value, entity.count), entity.body.position.x, fieldWidth);
 }
 
 export function clampEntityY(entity: Pick<BeadEntity, 'value' | 'count' | 'body'>, fieldWidth: number, fieldHeight: number, x: number) {
-  const radius = getEntityRadius(entity.value, entity.count);
+  return clampMaruY(getEntityRadius(entity.value, entity.count), x, entity.body.position.y, fieldWidth, fieldHeight);
+}
+
+/**
+ * Where a waiting bubble that is carried to (x, y) may be: inside the board, and in its upper
+ * part, over the bowl.
+ */
+export function getWaitingBubblePlace(count: number, x: number, y: number, fieldWidth: number, fieldHeight: number) {
+  const radius = getEntityRadius(1, count);
+  return {
+    x: clamp(x, radius, fieldWidth - radius),
+    y: clamp(y, radius, Math.max(radius, fieldHeight * 0.36)),
+  };
+}
+
+/** The nearest place to `x` where a maru of this radius is still inside the field. */
+export function clampMaruX(radius: number, x: number, fieldWidth: number) {
+  return clamp(x, radius + FIELD_ENTITY_INSET, fieldWidth - radius - FIELD_ENTITY_INSET);
+}
+
+/** The nearest height to `y` where a maru of this radius, standing at `x`, is inside the field and above the bowl. */
+export function clampMaruY(radius: number, x: number, y: number, fieldWidth: number, fieldHeight: number) {
   const basinSurfaceY = getBasinSurfaceY(fieldWidth, fieldHeight, x);
   const maxY = Math.min(fieldHeight - radius - FIELD_ENTITY_INSET, basinSurfaceY - radius - BASIN_ENTITY_GUARD_MARGIN);
-  return clamp(entity.body.position.y, radius + FIELD_ENTITY_INSET, maxY);
+  return clamp(y, radius + FIELD_ENTITY_INSET, maxY);
 }
 
 export function getSignedPalette(kind: ReturnType<typeof getBeadKind>, sign: BeadSign) {
@@ -427,14 +447,36 @@ export function getBasinSurfaceY(fieldWidth: number, fieldHeight: number, x: num
   return bodyCenterY - BASIN_BODY_THICKNESS / 2;
 }
 
-export function getBasinCurveMetrics(fieldWidth: number, fieldHeight: number) {
+// The bowl of the field that was last asked about. Every maru asks on every step, and the field
+// keeps its size for as long as the stage lasts.
+let lastBasinCurve: (BasinCurveMetrics & { height: number }) | undefined;
+
+type BasinCurveMetrics = {
+  width: number;
+  centerX: number;
+  bottomY: number;
+  depth: number;
+  halfWidth: number;
+  radius: number;
+  arcCenterY: number;
+  sideY: number;
+  inset: number;
+};
+
+/** The curve of the bowl. What is handed back is shared: read it, do not change it. */
+export function getBasinCurveMetrics(fieldWidth: number, fieldHeight: number): BasinCurveMetrics {
+  if (lastBasinCurve && lastBasinCurve.width === fieldWidth && lastBasinCurve.height === fieldHeight) {
+    return lastBasinCurve;
+  }
+
   const inset = 14;
   const bottomY = fieldHeight - 18 - BASIN_BODY_THICKNESS / 2;
   const halfWidth = Math.max(80, fieldWidth / 2 - inset);
   const depth = Math.min(fieldHeight * 0.52, Math.max(168, halfWidth * 0.62));
   const radius = (halfWidth * halfWidth + depth * depth) / (2 * depth);
-  return {
+  lastBasinCurve = {
     width: fieldWidth,
+    height: fieldHeight,
     centerX: fieldWidth / 2,
     bottomY,
     depth,
@@ -444,6 +486,7 @@ export function getBasinCurveMetrics(fieldWidth: number, fieldHeight: number) {
     sideY: bottomY - depth,
     inset,
   };
+  return lastBasinCurve;
 }
 
 export function clamp(value: number, min: number, max: number) {

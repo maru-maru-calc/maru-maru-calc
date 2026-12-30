@@ -21,7 +21,7 @@ import { styles } from '@/components/marumaru/styles';
 import { keepSameMaru } from '@/game/bead-snapshots';
 import type { BeadFrameStore } from '@/game/bead-snapshots';
 import { getBeadKind } from '@/game/beads';
-import { getDisplayBeadsForPendingPriorityExpression } from '@/game/expression';
+import { getDisplayBeadsForPendingAmount, getPendingPriorityAmount } from '@/game/expression';
 import { BeadRole, BeadSign, BeadSnapshot, PlaceValue } from '@/game/types';
 import { a11yLabel } from '@/i18n/a11y-label';
 
@@ -192,10 +192,11 @@ export const BasinFrame = memo(function BasinFrame({ segments }: { segments: Ret
 });
 
 /** What the layer shows: the maru (one may stand in for a multiplication that is waiting), and which of them are about to merge. */
-type ShownMaru = { beads: BeadSnapshot[]; almostMergeIds: Set<string> };
+type ShownMaru = { beads: BeadSnapshot[]; almostMergeIds: ReadonlySet<string> };
 
-function getShownMaru(beads: BeadSnapshot[], expressionTokens: string[]): ShownMaru {
-  const shown = getDisplayBeadsForPendingPriorityExpression(beads, expressionTokens);
+/** `pendingAmount`: what a × or ÷ at the end of the line is waiting to act on, if one is. */
+function getShownMaru(beads: BeadSnapshot[], pendingAmount: number | undefined): ShownMaru {
+  const shown = getDisplayBeadsForPendingAmount(beads, pendingAmount);
   return { beads: shown, almostMergeIds: findAlmostMergeBeadIds(shown) };
 }
 
@@ -216,11 +217,23 @@ function looksTheSame(before: ShownMaru, after: ShownMaru) {
 // is no element to write to, and a maru that moves is drawn again as before.
 const MOVES_ELEMENTS = Platform.OS === 'web';
 
-/** A maru's element and how far its corner is from its middle (half its ring for presses). */
-type MaruElement = { node: unknown; offset: number };
+/**
+ * A maru's element, how far its corner is from its middle (half its ring for presses), and where
+ * the element was last put (nowhere yet, for one that React has only just drawn).
+ */
+type MaruElement = { node: unknown; offset: number; x?: number; y?: number };
 
-/** Puts a maru's element where the maru is. The same words React writes for the same place. */
+/**
+ * Puts a maru's element where the maru is, in the same words React writes for the same place.
+ * One that is there already is left alone: most maru lie still while a few roll, and every
+ * element that is written to is one more for the browser to look at again.
+ */
 function moveElement(element: MaruElement, x: number, y: number) {
+  if (element.x === x && element.y === y) {
+    return;
+  }
+  element.x = x;
+  element.y = y;
   (element.node as { style: { transform: string } }).style.transform = `translateX(${x - element.offset}px) translateY(${y - element.offset}px)`;
 }
 
@@ -254,18 +267,20 @@ export const BeadLayer = memo(function BeadLayer({
   onUnwrap: (beadId: string) => void;
 }) {
   const [, drawAgain] = useReducer((count: number) => count + 1, 0);
+  // Worked out when the line changes, not every time the maru move.
+  const pendingAmount = useMemo(() => getPendingPriorityAmount(expressionTokens), [expressionTokens]);
   // Drawn from the maru as they are at this moment, so a maru drawn anew starts where it is.
-  const shown = getShownMaru(store.getSnapshot(), expressionTokens);
+  const shown = getShownMaru(store.getSnapshot(), pendingAmount);
   // The maru as they are now, place included: written on every frame, read by presses and drags.
-  const latestRef = useRef({ shown, hiddenBeadId, expressionTokens });
-  latestRef.current = { shown, hiddenBeadId, expressionTokens };
+  const latestRef = useRef({ shown, hiddenBeadId, pendingAmount });
+  latestRef.current = { shown, hiddenBeadId, pendingAmount };
   const elementsRef = useRef(new Map<string, MaruElement>());
 
   useEffect(
     () =>
       store.subscribe(() => {
         const latest = latestRef.current;
-        const next = getShownMaru(store.getSnapshot(), latest.expressionTokens);
+        const next = getShownMaru(store.getSnapshot(), latest.pendingAmount);
         const isSameLook = looksTheSame(latest.shown, next);
         latestRef.current = { ...latest, shown: next };
         if (MOVES_ELEMENTS) {

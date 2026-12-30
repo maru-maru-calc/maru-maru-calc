@@ -17,7 +17,6 @@ import {
   UNIT_MERGE_MIN_SETTLED_Y_RATIO,
 } from '@/components/marumaru/constants';
 import {
-  clamp,
   clampEntityX,
   clampEntityY,
   getBasinCurveMetrics,
@@ -90,7 +89,7 @@ export function getEntityCenter(entities: BeadEntity[]) {
   };
 }
 
-export function removeBodies(engine: Matter.Engine, entities: Pick<BeadEntity, 'body'>[]) {
+export function removeBodies(engine: Matter.Engine, entities: readonly Pick<BeadEntity, 'body'>[]) {
   for (const entity of entities) {
     Matter.Composite.remove(engine.world, entity.body);
   }
@@ -165,22 +164,26 @@ export function findDecompositionPair(beads: BeadSnapshot[]) {
 }
 
 export function findProductBubbleCollision(entities: BeadEntity[], now: number) {
-  const productGroups = entities.filter(
-    (entity) =>
-      isBurstableWrappedGroup(entity) &&
-      entity.role !== 'multiplicand' &&
-      (entity.role !== 'product' || now - entity.createdAt >= PRODUCT_BUBBLE_BURST_DELAY_MS),
-  );
+  // Asked on every step of the field, so nothing is put aside on the way.
+  for (let groupIndex = 0; groupIndex < entities.length; groupIndex += 1) {
+    const productGroup = entities[groupIndex];
+    if (
+      !isBurstableWrappedGroup(productGroup) ||
+      productGroup.role === 'multiplicand' ||
+      (productGroup.role === 'product' && now - productGroup.createdAt < PRODUCT_BUBBLE_BURST_DELAY_MS)
+    ) {
+      continue;
+    }
 
-  for (const productGroup of productGroups) {
-    for (const collider of entities) {
-      if (collider.id === productGroup.id) {
+    const groupRadius = getEntityRadius(productGroup.value, productGroup.count);
+    for (let colliderIndex = 0; colliderIndex < entities.length; colliderIndex += 1) {
+      if (colliderIndex === groupIndex) {
         continue;
       }
 
+      const collider = entities[colliderIndex];
       const distance = getPointDistance(productGroup.body.position, collider.body.position);
-      const threshold = getEntityRadius(productGroup.value, productGroup.count) + getEntityRadius(collider.value, collider.count) + 4;
-      if (distance <= threshold) {
+      if (distance <= groupRadius + getEntityRadius(collider.value, collider.count) + 4) {
         return {
           productGroupId: productGroup.id,
         };
@@ -276,51 +279,63 @@ export function isStageReadyForResult(pendingBubbles: PendingBubble[]) {
   return pendingBubbles.length === 0;
 }
 
-export function findAlmostMergeBeadIds(beads: BeadSnapshot[]) {
-  const highlightedIds = new Set<string>();
-  const candidates = beads.filter((bead) => bead.role === 'normal' && bead.value === 1 && bead.count === 1);
-  const visitedIds = new Set<string>();
+const NO_BEAD_IDS: ReadonlySet<string> = new Set<string>();
+// Ones this near to each other count as lying together.
+const ALMOST_MERGE_REACH = 82;
 
-  for (const startBead of candidates) {
-    if (visitedIds.has(startBead.id)) {
+/**
+ * The ones that lie together seven, eight or nine strong: nearly a ten, and shown lit up.
+ *
+ * Asked every time the maru are shown, so it is kept light: nothing to find with fewer than seven
+ * ones, and each one is looked at once. The set handed back may be shared: read it, do not change it.
+ */
+export function findAlmostMergeBeadIds(beads: BeadSnapshot[]): ReadonlySet<string> {
+  let candidates: BeadSnapshot[] | undefined;
+  for (const bead of beads) {
+    if (bead.role === 'normal' && bead.value === 1 && bead.count === 1) {
+      (candidates ??= []).push(bead);
+    }
+  }
+  if (!candidates || candidates.length < 7) {
+    return NO_BEAD_IDS;
+  }
+
+  let highlightedIds: Set<string> | undefined;
+  const isTaken = new Uint8Array(candidates.length);
+  const group: number[] = [];
+
+  for (let start = 0; start < candidates.length; start += 1) {
+    if (isTaken[start]) {
       continue;
     }
 
-    const connected = findConnectedAlmostMergeBeads(startBead, candidates);
-    connected.forEach((bead) => visitedIds.add(bead.id));
-    if (connected.length >= 7 && connected.length < 10) {
-      connected.forEach((bead) => highlightedIds.add(bead.id));
-    }
-  }
-
-  return highlightedIds;
-}
-
-function findConnectedAlmostMergeBeads(startBead: BeadSnapshot, beads: BeadSnapshot[]) {
-  const connectedBeads: BeadSnapshot[] = [];
-  const queuedBeads = [startBead];
-  const visitedIds = new Set<string>();
-
-  while (queuedBeads.length > 0) {
-    const bead = queuedBeads.shift();
-    if (!bead || visitedIds.has(bead.id)) {
-      continue;
-    }
-
-    visitedIds.add(bead.id);
-    connectedBeads.push(bead);
-
-    for (const candidate of beads) {
-      if (candidate.sign !== bead.sign || visitedIds.has(candidate.id)) {
-        continue;
+    // Everything that can be reached from this one by going from neighbour to neighbour.
+    group.length = 0;
+    group.push(start);
+    isTaken[start] = 1;
+    for (let next = 0; next < group.length; next += 1) {
+      const bead = candidates[group[next]];
+      for (let index = 0; index < candidates.length; index += 1) {
+        if (isTaken[index]) {
+          continue;
+        }
+        const candidate = candidates[index];
+        if (candidate.sign === bead.sign && getPointDistance(bead, candidate) <= ALMOST_MERGE_REACH) {
+          isTaken[index] = 1;
+          group.push(index);
+        }
       }
-      if (getPointDistance(bead, candidate) <= 82) {
-        queuedBeads.push(candidate);
+    }
+
+    if (group.length >= 7 && group.length < 10) {
+      highlightedIds ??= new Set<string>();
+      for (const index of group) {
+        highlightedIds.add(candidates[index].id);
       }
     }
   }
 
-  return connectedBeads;
+  return highlightedIds ?? NO_BEAD_IDS;
 }
 
 export function getMergeAnimationTarget(beadId: string, animation: MergeAnimation, progress: number) {
@@ -361,6 +376,42 @@ export function getWorldCollisionFilter() {
   };
 }
 
+/** The body of a maru: how heavy it is, how it bounces and slides, and what it bumps into. */
+export function createBeadBody(value: PlaceValue, count: number, x: number, y: number) {
+  return Matter.Bodies.circle(x, y, getEntityRadius(value, count), {
+    restitution: 0.08,
+    friction: 0.22,
+    frictionStatic: 0.02,
+    frictionAir: 0.004,
+    density: 0.0028,
+    label: `bead-${value}`,
+    collisionFilter: getBeadCollisionFilter(value),
+  });
+}
+
+/** An empty field of this size: the bowl, a floor under it and a wall on either side. */
+export function createFieldEngine(fieldWidth: number, fieldHeight: number) {
+  const engine = Matter.Engine.create({ gravity: { x: 0, y: 1.08 } });
+  const wallThickness = 80;
+  const floor = Matter.Bodies.rectangle(fieldWidth / 2, fieldHeight + wallThickness / 2, fieldWidth, wallThickness, {
+    isStatic: true,
+    collisionFilter: getWorldCollisionFilter(),
+  });
+  const basinSegments = createBasinBodies(fieldWidth, fieldHeight);
+  const leftWall = Matter.Bodies.rectangle(-wallThickness / 2, fieldHeight / 2, wallThickness, fieldHeight * 2, {
+    isStatic: true,
+    collisionFilter: getWorldCollisionFilter(),
+  });
+  const rightWall = Matter.Bodies.rectangle(fieldWidth + wallThickness / 2, fieldHeight / 2, wallThickness, fieldHeight * 2, {
+    isStatic: true,
+    collisionFilter: getWorldCollisionFilter(),
+  });
+
+  Matter.Composite.add(engine.world, [floor, ...basinSegments, leftWall, rightWall]);
+  return engine;
+}
+
+/** The eight ones that lie in the bowl when the opening screen starts. */
 export function createLaunchBeads(engine: Matter.Engine, fieldWidth: number, fieldHeight: number): BeadEntity[] {
   const radius = getEntityRadius(1, 1);
   const curve = getBasinCurveMetrics(fieldWidth, fieldHeight);
@@ -370,15 +421,6 @@ export function createLaunchBeads(engine: Matter.Engine, fieldWidth: number, fie
     const arcX = x - curve.centerX;
     const surfaceY = curve.arcCenterY + Math.sqrt(Math.max(0, curve.radius * curve.radius - arcX * arcX));
     const y = surfaceY - radius - 5;
-    const body = Matter.Bodies.circle(x, y, radius, {
-      restitution: 0.08,
-      friction: 0.22,
-      frictionStatic: 0.02,
-      frictionAir: 0.004,
-      density: 0.0028,
-      label: 'bead-1',
-      collisionFilter: getBeadCollisionFilter(1),
-    });
 
     return {
       id: `launch-bead-${index}`,
@@ -386,8 +428,10 @@ export function createLaunchBeads(engine: Matter.Engine, fieldWidth: number, fie
       count: 1,
       sign: 1 as const,
       role: 'normal' as const,
-      createdAt: Date.now() - 1000,
-      body,
+      // They have always been there.
+      createdAt: -1000,
+      body: createBeadBody(1, 1, x, y),
+      cameFrom: { x, y },
     };
   });
 
@@ -395,136 +439,183 @@ export function createLaunchBeads(engine: Matter.Engine, fieldWidth: number, fie
   return entities;
 }
 
+// The place values in order: a maru of place n needs ten to become one of place n + 1.
+const PLACE_OF_VALUE: Record<PlaceValue, number> = { 1: 0, 10: 1, 100: 2, 1000: 3, 10000: 4, 100000: 5 };
+const HIGHEST_PLACE = 5;
+
+// What applyBeadForces notes down about each maru and each pair. It is asked on every step of
+// the field, with every pair of maru, so these lists are kept and used again instead of being
+// made anew each time; they grow when there are more maru than before.
+let scratchCapacity = 0;
+let scratchX = new Float64Array(0);
+let scratchY = new Float64Array(0);
+let scratchSpeed = new Float64Array(0);
+let scratchRadius = new Float64Array(0);
+let scratchNearby = new Float64Array(0);
+let scratchPlace = new Int8Array(0);
+let scratchSign = new Int8Array(0);
+let scratchDistance = new Float64Array(0);
+// Whether there is a single maru of each place and sign: [place * 2] for those taken away, [place * 2 + 1] for the others.
+const singlesPresent = new Uint8Array((HIGHEST_PLACE + 1) * 2);
+
+function growScratch(count: number) {
+  if (count <= scratchCapacity) {
+    return;
+  }
+  scratchCapacity = Math.max(count, scratchCapacity * 2, 16);
+  scratchX = new Float64Array(scratchCapacity);
+  scratchY = new Float64Array(scratchCapacity);
+  scratchSpeed = new Float64Array(scratchCapacity);
+  scratchRadius = new Float64Array(scratchCapacity);
+  scratchNearby = new Float64Array(scratchCapacity);
+  scratchPlace = new Int8Array(scratchCapacity);
+  scratchSign = new Int8Array(scratchCapacity);
+  scratchDistance = new Float64Array(scratchCapacity * scratchCapacity);
+}
+
+/**
+ * The pulls and pushes between the maru, for one step of the field: like maru gather once there
+ * are enough of them near each other, what is taken away is drawn to what it cancels, and
+ * everything else keeps a little apart. A maru that is being held is left out.
+ */
 export function applyBeadForces(entities: BeadEntity[], draggingBeadId?: string) {
-  const attractionCounts = getAttractionCounts(entities, draggingBeadId);
-  const singlesPresent = new Set(entities.filter((entity) => entity.count === 1).map((entity) => `${entity.value}:${entity.sign}`));
+  const count = entities.length;
+  if (count < 2) {
+    return;
+  }
+
+  growScratch(count);
+  const x = scratchX;
+  const y = scratchY;
+  const speed = scratchSpeed;
+  const radius = scratchRadius;
+  const nearby = scratchNearby;
+  const place = scratchPlace;
+  const sign = scratchSign;
+  const distances = scratchDistance;
+  singlesPresent.fill(0);
+  let dragging = -1;
+
+  for (let index = 0; index < count; index += 1) {
+    const entity = entities[index];
+    const body = entity.body;
+    x[index] = body.position.x;
+    y[index] = body.position.y;
+    speed[index] = Math.sqrt(body.velocity.x * body.velocity.x + body.velocity.y * body.velocity.y);
+    radius[index] = getEntityRadius(entity.value, entity.count);
+    nearby[index] = entity.count;
+    place[index] = PLACE_OF_VALUE[entity.value];
+    sign[index] = entity.sign;
+    if (entity.count === 1) {
+      singlesPresent[place[index] * 2 + (entity.sign > 0 ? 1 : 0)] = 1;
+    }
+    if (entity.id === draggingBeadId) {
+      dragging = index;
+    }
+  }
+
+  // How far apart each pair is, and for each maru how many of its like are near it: like maru
+  // only gather once there are enough of them together.
+  for (let left = 0; left < count; left += 1) {
+    const row = left * count;
+    for (let right = left + 1; right < count; right += 1) {
+      const dx = x[right] - x[left];
+      const dy = y[right] - y[left];
+      const distance = Math.sqrt(dx * dx + dy * dy);
+      distances[row + right] = distance;
+      if (
+        distance <= ATTRACTION_RADIUS &&
+        place[left] === place[right] &&
+        sign[left] === sign[right] &&
+        place[left] < HIGHEST_PLACE &&
+        left !== dragging &&
+        right !== dragging
+      ) {
+        nearby[left] += entities[right].count;
+        nearby[right] += entities[left].count;
+      }
+    }
+  }
+
   // A lone maru to take away with nothing of its own size to cancel against has to break a bigger
   // one (a ten for a one). That happens when the two touch, so they are drawn together. Without
   // this they pushed each other apart like any other unlike pair and could come to rest side by
   // side for good: the amount on the board never settled, and a × or ÷ waited for it forever.
-  const needsBiggerMaru = (single: BeadEntity, other: BeadEntity) =>
-    single.count === 1
-    && single.sign !== other.sign
-    && getNextPlaceValue(single.value) === other.value
-    && !singlesPresent.has(`${single.value}:${-single.sign}`);
+  const needsBiggerMaru = (single: number, other: number) =>
+    entities[single].count === 1 &&
+    sign[single] !== sign[other] &&
+    place[single] < HIGHEST_PLACE &&
+    place[single] + 1 === place[other] &&
+    singlesPresent[place[single] * 2 + (sign[single] > 0 ? 0 : 1)] === 0;
 
-  for (let leftIndex = 0; leftIndex < entities.length; leftIndex += 1) {
-    for (let rightIndex = leftIndex + 1; rightIndex < entities.length; rightIndex += 1) {
-      const left = entities[leftIndex];
-      const right = entities[rightIndex];
-      if (left.id === draggingBeadId || right.id === draggingBeadId) {
+  for (let left = 0; left < count; left += 1) {
+    if (left === dragging) {
+      continue;
+    }
+    const row = left * count;
+    const leftForce = entities[left].body.force;
+
+    for (let right = left + 1; right < count; right += 1) {
+      if (right === dragging) {
         continue;
       }
 
-      const dx = right.body.position.x - left.body.position.x;
-      const dy = right.body.position.y - left.body.position.y;
-      const distance = Math.sqrt(dx * dx + dy * dy);
+      const distance = distances[row + right];
       if (distance <= 1) {
         continue;
       }
 
-      const leftSpeed = Math.sqrt(left.body.velocity.x * left.body.velocity.x + left.body.velocity.y * left.body.velocity.y);
-      const rightSpeed = Math.sqrt(right.body.velocity.x * right.body.velocity.x + right.body.velocity.y * right.body.velocity.y);
-      const velocityFactor = clamp(1 - (leftSpeed + rightSpeed) / 18, 0.35, 1);
+      const isSameSign = sign[left] === sign[right];
+      const isSamePlace = place[left] === place[right];
+      // The pull or push along the line from the left maru to the right one: above zero draws them together.
+      let strength = 0;
 
-      if (left.sign !== right.sign && left.value === right.value && left.count === right.count) {
+      if (!isSameSign && isSamePlace && entities[left].count === entities[right].count) {
+        // What is taken away and what it cancels.
         if (distance > ANNIHILATION_ATTRACTION_RADIUS) {
           continue;
         }
-
         const closeness = 1 - distance / ANNIHILATION_ATTRACTION_RADIUS;
-        const strength = ANNIHILATION_ATTRACTION_FORCE * closeness * closeness * velocityFactor;
-        const force = {
-          x: (dx / distance) * strength,
-          y: (dy / distance) * strength,
-        };
-
-        Matter.Body.applyForce(left.body, left.body.position, force);
-        Matter.Body.applyForce(right.body, right.body.position, {
-          x: -force.x,
-          y: -force.y,
-        });
-        continue;
-      }
-
-      if (needsBiggerMaru(left, right) || needsBiggerMaru(right, left)) {
+        strength = ANNIHILATION_ATTRACTION_FORCE * closeness * closeness * getVelocityFactor(speed[left], speed[right]);
+      } else if (needsBiggerMaru(left, right) || needsBiggerMaru(right, left)) {
         // At least a share of the pull however far apart they are; the board is small.
         const closeness = Math.max(0.4, 1 - distance / ANNIHILATION_ATTRACTION_RADIUS);
-        const strength = ANNIHILATION_ATTRACTION_FORCE * closeness * closeness * velocityFactor;
-        const force = {
-          x: (dx / distance) * strength,
-          y: (dy / distance) * strength,
-        };
-
-        Matter.Body.applyForce(left.body, left.body.position, force);
-        Matter.Body.applyForce(right.body, right.body.position, {
-          x: -force.x,
-          y: -force.y,
-        });
-        continue;
+        strength = ANNIHILATION_ATTRACTION_FORCE * closeness * closeness * getVelocityFactor(speed[left], speed[right]);
+      } else if (!isSameSign || !isSamePlace || place[left] === HIGHEST_PLACE) {
+        // Maru that have nothing to do with each other keep a little apart.
+        const threshold = Math.min(SEPARATION_RADIUS, (radius[left] + radius[right]) * 1.08);
+        if (distance >= threshold) {
+          continue;
+        }
+        const closeness = 1 - distance / threshold;
+        strength = -(SEPARATION_FORCE * closeness * closeness * getVelocityFactor(speed[left], speed[right]));
+      } else {
+        // Like maru, on their way to becoming the next bigger one.
+        if (distance > ATTRACTION_RADIUS) {
+          continue;
+        }
+        const attractionMultiplier = getAttractionMultiplier(Math.min(nearby[left], nearby[right]));
+        if (attractionMultiplier <= 0) {
+          continue;
+        }
+        const closeness = 1 - distance / ATTRACTION_RADIUS;
+        strength = ATTRACTION_FORCE * attractionMultiplier * closeness * closeness * getVelocityFactor(speed[left], speed[right]);
       }
 
-      if (left.sign !== right.sign || left.value !== right.value || !getNextPlaceValue(left.value)) {
-        applySeparationForce(left, right, dx, dy, distance, velocityFactor);
-        continue;
-      }
-
-      if (distance > ATTRACTION_RADIUS) {
-        continue;
-      }
-
-      const attractionMultiplier = getAttractionMultiplier(Math.min(attractionCounts.get(left.id) ?? left.count, attractionCounts.get(right.id) ?? right.count));
-      if (attractionMultiplier <= 0) {
-        continue;
-      }
-
-      const closeness = 1 - distance / ATTRACTION_RADIUS;
-      const strength = ATTRACTION_FORCE * attractionMultiplier * closeness * closeness * velocityFactor;
-      const force = {
-        x: (dx / distance) * strength,
-        y: (dy / distance) * strength,
-      };
-
-      Matter.Body.applyForce(left.body, left.body.position, force);
-      Matter.Body.applyForce(right.body, right.body.position, {
-        x: -force.x,
-        y: -force.y,
-      });
+      const forceX = ((x[right] - x[left]) / distance) * strength;
+      const forceY = ((y[right] - y[left]) / distance) * strength;
+      const rightForce = entities[right].body.force;
+      leftForce.x += forceX;
+      leftForce.y += forceY;
+      rightForce.x -= forceX;
+      rightForce.y -= forceY;
     }
   }
 }
 
-function getAttractionCounts(entities: BeadEntity[], draggingBeadId?: string) {
-  const counts = new Map<string, number>();
-
-  for (const entity of entities) {
-    if (entity.id === draggingBeadId || !getNextPlaceValue(entity.value)) {
-      continue;
-    }
-
-    let nearbyCount = entity.count;
-    for (const candidate of entities) {
-      if (
-        candidate.id === entity.id ||
-        candidate.id === draggingBeadId ||
-        candidate.value !== entity.value ||
-        candidate.sign !== entity.sign ||
-        !getNextPlaceValue(candidate.value)
-      ) {
-        continue;
-      }
-
-      const dx = candidate.body.position.x - entity.body.position.x;
-      const dy = candidate.body.position.y - entity.body.position.y;
-      const distance = Math.sqrt(dx * dx + dy * dy);
-      if (distance <= ATTRACTION_RADIUS) {
-        nearbyCount += candidate.count;
-      }
-    }
-    counts.set(entity.id, nearbyCount);
-  }
-
-  return counts;
+/** Maru that are already moving fast are pulled and pushed less. */
+function getVelocityFactor(leftSpeed: number, rightSpeed: number) {
+  return Math.min(Math.max(1 - (leftSpeed + rightSpeed) / 18, 0.35), 1);
 }
 
 function getAttractionMultiplier(nearbyCount: number) {
@@ -538,27 +629,6 @@ function getAttractionMultiplier(nearbyCount: number) {
     return 0.12;
   }
   return 0;
-}
-
-function applySeparationForce(left: BeadEntity, right: BeadEntity, dx: number, dy: number, distance: number, velocityFactor: number) {
-  const radiusSum = getEntityRadius(left.value, left.count) + getEntityRadius(right.value, right.count);
-  const threshold = Math.min(SEPARATION_RADIUS, radiusSum * 1.08);
-  if (distance >= threshold) {
-    return;
-  }
-
-  const closeness = 1 - distance / threshold;
-  const strength = SEPARATION_FORCE * closeness * closeness * velocityFactor;
-  const force = {
-    x: (dx / distance) * strength,
-    y: (dy / distance) * strength,
-  };
-
-  Matter.Body.applyForce(left.body, left.body.position, {
-    x: -force.x,
-    y: -force.y,
-  });
-  Matter.Body.applyForce(right.body, right.body.position, force);
 }
 
 export function createBasinBodies(fieldWidth: number, fieldHeight: number) {

@@ -1,6 +1,5 @@
-import * as Matter from 'matter-js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Dispatch, ReactNode, SetStateAction } from 'react';
+import type { ReactNode } from 'react';
 import { PixelRatio, Pressable, Text, View } from 'react-native';
 
 import { SFX } from '@/audio/sfx';
@@ -11,10 +10,8 @@ import { KukuAnswerPad } from '@/components/marumaru/answer-pad';
 import { BasinFrame, BeadLayer } from '@/components/marumaru/beads';
 import { BackgroundBubbleLayer, DraggableBubbleView, NO_BACKGROUND_BUBBLES } from '@/components/marumaru/bubbles';
 import {
-  ANNIHILATION_ANIMATION_MS,
   BUBBLE_BURST_ANIMATION_MS,
   BUBBLE_ROW_Y_BESIDE_PANEL,
-  DETAILED_RELEASE_BEAD_LIMIT,
   DIVISION_FAILED_ANIMATION_MS,
   DIVISION_SPLIT_ANIMATION_MS,
   FIELD_BUBBLE_AUTO_BURST_IDLE_MS,
@@ -25,19 +22,13 @@ import {
   LAUNCH_BUBBLE_COUNT,
   LAUNCH_INITIAL_TOTAL,
   LAUNCH_TARGET,
-  MERGE_ANIMATION_MS,
-  MERGE_COOLDOWN_MS,
   MULTIPLICATION_EXPANSION_HOLD_MS,
-  PREVIEW_Y,
   QUEUED_MOVE_CHECK_MS,
   RESULT_READY_DELAY_MS,
   WRONG_ANSWERS_BEFORE_MARU,
   LOOK_AT_MARU_MS,
   STUCK_AFTER_REFUSAL_MS,
   STUCK_WITHOUT_TRYING_MS,
-  UNIT_MERGE_ANIMATION_MS,
-  UNIT_MERGE_COOLDOWN_MS,
-  UNIT_MERGE_READY_DELAY_MS,
 } from '@/components/marumaru/constants';
 import { ExpressionDisplay, OperatorRail } from '@/components/marumaru/controls';
 import {
@@ -57,38 +48,25 @@ import {
   multiplySigns,
 } from '@/components/marumaru/expression-tokens';
 import {
-  clamp,
   createPendingBubbles,
   getBackgroundBubbleSpecs,
   getBasinFrameSegments,
   getFieldSize,
   getEntityRadius,
-  getEntityUnitCount,
   getMultiplierClusterRadius,
-  getPlaceValueBeads,
+  getWaitingBubblePlace,
 } from '@/components/marumaru/field-layout';
 import {
-  applyBeadForces,
-  createBasinBodies,
-  createLaunchBeads,
-  findAnnihilationPair,
   findAutoBurstFieldBubble,
-  findDecompositionPair,
-  findProductBubbleCollision,
-  getBeadCollisionFilter,
   getEntityCenter,
-  getMergeAnimationTarget,
   getOperationSource,
-  getWorldCollisionFilter,
   hasPendingSamePlaceCancellation,
   isBurstableWrappedGroup,
   isStageReadyForResult,
-  isUnitMergeSettled,
-  isWrappableEntity,
-  keepBodiesInsideField,
-  removeBodies,
   toSnapshots,
 } from '@/components/marumaru/field-physics';
+import { createFieldSimulation } from '@/components/marumaru/field-simulation';
+import type { FieldSimulation } from '@/components/marumaru/field-simulation';
 import { HeaderActionButton, KukuGoalTitle, LaunchLogo, StageGoalTitle } from '@/components/marumaru/header';
 import type { StageMark } from '@/components/marumaru/header';
 import {
@@ -111,7 +89,6 @@ import {
 import { styles } from '@/components/marumaru/styles';
 import type {
   AnnihilationAnimation,
-  BeadEntity,
   BubbleBurstAnimation,
   DentakuAutomationPractice,
   DentakuPractice,
@@ -124,9 +101,7 @@ import type {
   PendingBubble,
 } from '@/components/marumaru/types';
 import { NavImageIcon } from '@/components/NavImageIcon';
-import { createBeadFrameStore, keepSameMaru, snapToPixel } from '@/game/bead-snapshots';
-import type { BeadFrameStore } from '@/game/bead-snapshots';
-import { getNextPlaceValue } from '@/game/beads';
+import { createBeadFrameStore, keepSameMaru } from '@/game/bead-snapshots';
 import {
   OperatorSymbol,
   evaluateExpressionOnEquals,
@@ -136,14 +111,15 @@ import {
   stripExpressionResult,
 } from '@/game/expression';
 import { matchesLongFormStepAnswer } from '@/game/long-form';
-import { findMergeCluster, getTotalValue, hasMergeableCount } from '@/game/merge';
+import { getTotalValue, hasMergeableCount } from '@/game/merge';
 import { BoardPosition, spendOperatorUse, takeBackLastMove } from '@/game/move-history';
 import { hasLegalMove } from '@/game/stage-rules';
 import { getStage } from '@/game/stages';
-import { BeadRole, BeadSign, BeadSnapshot, OperatorUsageLimits, PlaceValue, Stage } from '@/game/types';
+import { BeadSign, BeadSnapshot, OperatorUsageLimits, Stage } from '@/game/types';
 import { a11yLabel } from '@/i18n/a11y-label';
 import { SIDE_PANEL_WIDTH } from '@/layout/fit-board';
 import { usePrefersReducedMotion } from '@/layout/reduced-motion';
+import { useFrame } from '@/motion/use-frame';
 
 export function MarumaruGame({
   initialStageIndex = 0,
@@ -286,24 +262,21 @@ export function MarumaruGame({
   const prefersReducedMotion = usePrefersReducedMotion();
   const [resultCheckRetry, setResultCheckRetry] = useState(0);
   const [backgroundBubbleStarts, setBackgroundBubbleStarts] = useState<Record<string, number>>({});
-  const engineRef = useRef<Matter.Engine | null>(null);
-  const entitiesRef = useRef<BeadEntity[]>([]);
+  // The maru themselves: the field they fall, roll, merge and cancel on (see field-simulation).
+  // A new one for every start of a stage. What it says of itself is true at once; the copies of
+  // it in state below are for drawing, and a draw later.
+  const fieldRef = useRef<FieldSimulation | null>(null);
   const consumedPendingBubbleIdsRef = useRef<Set<string>>(new Set());
   // Counts how often the board was brought to rest at once (see settleBoardNow). What was on its
   // way to the board then (the bubbles of a product) is already part of what the board was given.
   const boardSettledCountRef = useRef(0);
   const pendingBubblesRef = useRef<PendingBubble[]>([]);
-  const mergeAnimationRef = useRef<MergeAnimation | undefined>(undefined);
-  const annihilationAnimationRef = useRef<AnnihilationAnimation | undefined>(undefined);
   const divisionSplitAnimationRef = useRef<DivisionSplitAnimation | undefined>(undefined);
   const divisionFailedAnimationRef = useRef<DivisionFailedAnimation | undefined>(undefined);
   const multiplicationExpansionAnimationRef = useRef<MultiplicationExpansionAnimation | undefined>(undefined);
   const dentakuAutomationRunRef = useRef(0);
   const draggingBeadIdRef = useRef<string | undefined>(undefined);
   const [draggingBeadId, setDraggingBeadId] = useState<string | undefined>(undefined);
-  const idRef = useRef(0);
-  const lastMergeAtRef = useRef(0);
-  const mergeReadySinceRef = useRef<number | undefined>(undefined);
   const resultReadySinceRef = useRef<number | undefined>(undefined);
   const reportedClearStageIdRef = useRef<string | undefined>(undefined);
   const reportedCompleteRef = useRef(false);
@@ -386,27 +359,30 @@ export function MarumaruGame({
   const resetStage = useCallback(() => {
     fadeOutResultSfx();
     markBubbleInteraction();
-    const engine = Matter.Engine.create({ gravity: { x: 0, y: 1.08 } });
-    const wallThickness = 80;
-    const floor = Matter.Bodies.rectangle(fieldWidth / 2, fieldHeight + wallThickness / 2, fieldWidth, wallThickness, {
-      isStatic: true,
-      collisionFilter: getWorldCollisionFilter(),
+    const field = createFieldSimulation({
+      width: fieldWidth,
+      height: fieldHeight,
+      hasLaunchBeads: mode === 'launch',
+      pixelRatio: PixelRatio.get(),
+      getExpressionTokens: () => expressionTokensRef.current,
+      // Moving maru redraw only the maru layer; this screen hears about it when the set of maru changes.
+      onShow: beadFrameStore.publish,
+      onMaruChange: (next) => setBeads((current) => keepSameMaru(current, next)),
+      onMergeChange: (animation) => {
+        setMergeAnimation(animation);
+        if (animation) {
+          playMergeSfx();
+        }
+      },
+      onAnnihilationChange: (animation) => {
+        setAnnihilationAnimation(animation);
+        if (animation) {
+          playAnnihilationSfx();
+        }
+      },
     });
-    const basinSegments = createBasinBodies(fieldWidth, fieldHeight);
-    const leftWall = Matter.Bodies.rectangle(-wallThickness / 2, fieldHeight / 2, wallThickness, fieldHeight * 2, {
-      isStatic: true,
-      collisionFilter: getWorldCollisionFilter(),
-    });
-    const rightWall = Matter.Bodies.rectangle(fieldWidth + wallThickness / 2, fieldHeight / 2, wallThickness, fieldHeight * 2, {
-      isStatic: true,
-      collisionFilter: getWorldCollisionFilter(),
-    });
-
-    Matter.Composite.add(engine.world, [floor, ...basinSegments, leftWall, rightWall]);
-    engineRef.current = engine;
-    const initialEntities = mode === 'launch' ? createLaunchBeads(engine, fieldWidth, fieldHeight) : [];
-    entitiesRef.current = initialEntities;
-    publishBeads(beadFrameStore, setBeads, initialEntities, fieldWidth, fieldHeight);
+    fieldRef.current = field;
+    field.show();
     setPendingBubbles(createPendingBubbles(fieldWidth, mode === 'launch' ? [LAUNCH_BUBBLE_COUNT] : stage.bubbleCounts, bubbleRows, isSideBySide ? BUBBLE_ROW_Y_BESIDE_PANEL : undefined));
     const initialExpression = mode === 'launch' ? [String(LAUNCH_INITIAL_TOTAL), '+'] : [];
     expressionTokensRef.current = initialExpression;
@@ -440,9 +416,8 @@ export function MarumaruGame({
     setIsFailed(false);
     setFailedAt(undefined);
     lastFieldBubbleAutoBurstAtRef.current = 0;
-    mergeReadySinceRef.current = undefined;
     resultReadySinceRef.current = undefined;
-  }, [bubbleRows, fadeOutResultSfx, fieldHeight, fieldWidth, isSideBySide, markBubbleInteraction, mode, stage.bubbleCounts]);
+  }, [beadFrameStore, bubbleRows, fadeOutResultSfx, fieldHeight, fieldWidth, isSideBySide, markBubbleInteraction, mode, playAnnihilationSfx, playMergeSfx, stage.bubbleCounts]);
 
   const onAllBubblesUsedRef = useRef(onAllBubblesUsed);
   onAllBubblesUsedRef.current = onAllBubblesUsed;
@@ -485,14 +460,6 @@ export function MarumaruGame({
   useEffect(() => {
     pendingBubblesRef.current = pendingBubbles;
   }, [pendingBubbles]);
-
-  useEffect(() => {
-    mergeAnimationRef.current = mergeAnimation;
-  }, [mergeAnimation]);
-
-  useEffect(() => {
-    annihilationAnimationRef.current = annihilationAnimation;
-  }, [annihilationAnimation]);
 
   useEffect(() => {
     divisionSplitAnimationRef.current = divisionSplitAnimation;
@@ -608,103 +575,9 @@ export function MarumaruGame({
     return undefined;
   }, [annihilationAnimation, beads, completeCurrentStage, dentakuPractice, divisionFailedAnimation, divisionSplitAnimation, isClear, isFailed, isReadingAnswerFromMaru, kukuInputState, mergeAnimation, multiplicationExpansionAnimation, pendingBubbles, resultCheckRetry, target]);
 
-  const addBead = useCallback(
-    (
-      value: PlaceValue,
-      count: number,
-      sign: BeadSign,
-      x: number,
-      y = PREVIEW_Y,
-      settled = false,
-      velocity?: Matter.Vector,
-      role: BeadRole = 'normal',
-    ) => {
-    const engine = engineRef.current;
-    if (!engine) {
-      return;
-    }
-
-    const radius = getEntityRadius(value, count);
-    const body = Matter.Bodies.circle(x, y, radius, {
-      restitution: 0.08,
-      friction: 0.22,
-      frictionStatic: 0.02,
-      frictionAir: 0.004,
-      density: 0.0028,
-      label: `bead-${value}`,
-      collisionFilter: getBeadCollisionFilter(value),
-    });
-    if (settled) {
-      Matter.Body.setVelocity(body, { x: 0, y: -2.2 });
-    }
-    if (velocity) {
-      Matter.Body.setVelocity(body, velocity);
-    }
-    const entity = {
-      id: `bead-${idRef.current++}`,
-      value,
-      count,
-      sign,
-      role,
-      createdAt: Date.now(),
-      body,
-    };
-    entitiesRef.current = [...entitiesRef.current, entity];
-    Matter.Composite.add(engine.world, body);
-    return entity;
-    },
-    [],
-  );
-
-  const addReleasedBeads = useCallback(
-    (totalCount: number, sign: BeadSign, center: { x: number; y: number }) => {
-      if (totalCount < DETAILED_RELEASE_BEAD_LIMIT) {
-        for (let index = 0; index < totalCount; index += 1) {
-          const angle = -Math.PI / 2 + (Math.PI * 2 * index) / Math.max(totalCount, 1);
-          const ring = 18 + Math.floor(index / 10) * 10;
-          addBead(1, 1, sign, center.x + Math.cos(angle) * ring, center.y + Math.sin(angle) * ring, false, {
-            x: Math.cos(angle) * 2,
-            y: Math.sin(angle) * 1.2,
-          });
-        }
-        return false;
-      }
-
-      const beadsToAdd = getPlaceValueBeads(totalCount);
-      for (let index = 0; index < beadsToAdd.length; index += 1) {
-        const value = beadsToAdd[index];
-        const angle = -Math.PI / 2 + (Math.PI * 2 * index) / Math.max(beadsToAdd.length, 1);
-        const ring = 22 + Math.floor(index / 8) * 12;
-        addBead(value, 1, sign, center.x + Math.cos(angle) * ring, center.y + Math.sin(angle) * ring, false, {
-          x: Math.cos(angle) * 1.55,
-          y: Math.sin(angle) * 0.9,
-        });
-      }
-      return true;
-    },
-    [addBead],
-  );
-
   const wrapMultiplicandForMultiplication = useCallback((tokensOverride?: string[]) => {
-    const engine = engineRef.current;
-    const expressionValue = getPendingOperationExpressionValue(tokensOverride ?? expressionTokensRef.current);
-    const targetSign: BeadSign = expressionValue !== undefined && expressionValue < 0 ? -1 : 1;
-    const candidates = entitiesRef.current.filter((entity) => isWrappableEntity(entity) && entity.sign === targetSign);
-    if (!engine || candidates.length === 0) {
-      return;
-    }
-
-    const physicalTotal = candidates.reduce((sum, entity) => sum + getEntityUnitCount(entity), 0);
-    const totalCount = expressionValue !== undefined && Math.abs(expressionValue) > 0 ? Math.round(Math.abs(expressionValue)) : physicalTotal;
-    if (candidates.length === 1 && candidates[0].role === 'multiplicand' && candidates[0].sign === targetSign && getEntityUnitCount(candidates[0]) === totalCount) {
-      return;
-    }
-    const center = getEntityCenter(candidates);
-    removeBodies(engine, candidates);
-    entitiesRef.current = entitiesRef.current.filter((entity) => !candidates.some((candidate) => candidate.id === entity.id));
-    addBead(1, totalCount, targetSign, center.x, center.y, false, undefined, 'multiplicand');
-    publishBeads(beadFrameStore, setBeads, entitiesRef.current, fieldWidth, fieldHeight);
-  }, [addBead, fieldHeight, fieldWidth]);
+    fieldRef.current?.wrapMultiplicand(tokensOverride ?? expressionTokensRef.current);
+  }, []);
 
   useEffect(() => {
     if (isPriorityOperator(expressionTokens[expressionTokens.length - 1])) {
@@ -735,21 +608,21 @@ export function MarumaruGame({
 
   const multiplyWrappedGroup = useCallback(
     (bubble: PendingBubble) => {
-      const engine = engineRef.current;
+      const field = fieldRef.current;
+      if (!field) {
+        return false;
+      }
       const previousTokens = stripExpressionResult(expressionTokensRef.current);
-      const source = getOperationSource(entitiesRef.current, previousTokens);
-      if (!engine || source.entities.length === 0 || source.count <= 0) {
+      const source = getOperationSource(field.getEntities(), previousTokens);
+      if (source.entities.length === 0 || source.count <= 0) {
         return false;
       }
 
       const multiplierSign = operatorSignRef.current;
       triggerBubbleBurst(bubble, true, multiplierSign);
       setPendingBubbles((current) => current.filter((candidate) => candidate.id !== bubble.id));
-      removeBodies(engine, source.entities);
-      const sourceIds = new Set(source.entities.map((entity) => entity.id));
-      const remainingEntities = entitiesRef.current.filter((entity) => !sourceIds.has(entity.id));
-      const remainingTotal = getTotalValue(toSnapshots(remainingEntities));
-      entitiesRef.current = remainingEntities;
+      field.remove(source.entities);
+      const remainingTotal = getTotalValue(toSnapshots(field.getEntities()));
       const sourceCenter = getEntityCenter(source.entities);
       const resultSign = multiplySigns(source.sign, multiplierSign);
       const signedSourceCount = source.count * source.sign;
@@ -787,10 +660,10 @@ export function MarumaruGame({
       expressionTokensRef.current = nextExpressionTokens;
       expressionHistoryRef.current = stripExpressionResult(nextExpressionTokens);
       setExpressionTokens(nextExpressionTokens);
-      publishBeads(beadFrameStore, setBeads, entitiesRef.current, fieldWidth, fieldHeight);
+      field.show();
       const settledCount = boardSettledCountRef.current;
       setTimeout(() => {
-        if (engineRef.current !== engine) {
+        if (fieldRef.current !== field) {
           return;
         }
         if (boardSettledCountRef.current !== settledCount) {
@@ -800,22 +673,25 @@ export function MarumaruGame({
         }
 
         expansionGroups.forEach((group) => {
-          addBead(1, source.count, resultSign, group.x, group.y, false, { x: Math.cos(group.angle) * 1.8, y: 2 + Math.sin(group.angle) }, 'product');
+          field.addBead(1, source.count, resultSign, group.x, group.y, false, { x: Math.cos(group.angle) * 1.8, y: 2 + Math.sin(group.angle) }, 'product');
         });
         setMultiplicationExpansionAnimation((current) => (current?.id === expansionId ? undefined : current));
-        publishBeads(beadFrameStore, setBeads, entitiesRef.current, fieldWidth, fieldHeight);
+        field.show();
       }, MULTIPLICATION_EXPANSION_HOLD_MS);
       return true;
     },
-    [addBead, fieldHeight, fieldWidth, triggerBubbleBurst],
+    [triggerBubbleBurst],
   );
 
   const divideWrappedGroup = useCallback(
     (bubble: PendingBubble) => {
-      const engine = engineRef.current;
+      const field = fieldRef.current;
+      if (!field) {
+        return false;
+      }
       const previousTokens = stripExpressionResult(expressionTokensRef.current);
-      const source = getOperationSource(entitiesRef.current, previousTokens);
-      if (!engine || source.entities.length === 0 || source.count <= 0) {
+      const source = getOperationSource(field.getEntities(), previousTokens);
+      if (source.entities.length === 0 || source.count <= 0) {
         return false;
       }
 
@@ -837,20 +713,14 @@ export function MarumaruGame({
       setDivisionFailedAnimation(undefined);
       triggerBubbleBurst(bubble, true, divisorSign);
       setPendingBubbles((current) => current.filter((candidate) => candidate.id !== bubble.id));
-      removeBodies(engine, source.entities);
-      const sourceIds = new Set(source.entities.map((entity) => entity.id));
-      const remainingEntities = entitiesRef.current.filter((entity) => !sourceIds.has(entity.id));
-      const remainingTotal = getTotalValue(toSnapshots(remainingEntities));
-      entitiesRef.current = remainingEntities;
+      field.remove(source.entities);
+      const remainingTotal = getTotalValue(toSnapshots(field.getEntities()));
       const resultSign = multiplySigns(source.sign, divisorSign);
       const signedSourceCount = source.count * source.sign;
       const signedDivisor = bubble.count * divisorSign;
 
       const quotient = source.count / bubble.count;
-      const resultBead = addBead(1, quotient, resultSign, sourceCenter.x, sourceCenter.y, false, { x: 0, y: -0.4 }, 'division');
-      if (!resultBead) {
-        return false;
-      }
+      const resultBead = field.addBead(1, quotient, resultSign, sourceCenter.x, sourceCenter.y, false, { x: 0, y: -0.4 }, 'division');
       setDivisionSplitAnimation({
         id: `division-${Date.now()}`,
         resultBeadId: resultBead.id,
@@ -872,16 +742,16 @@ export function MarumaruGame({
       expressionTokensRef.current = nextExpressionTokens;
       expressionHistoryRef.current = stripExpressionResult(nextExpressionTokens);
       setExpressionTokens(nextExpressionTokens);
-      publishBeads(beadFrameStore, setBeads, entitiesRef.current, fieldWidth, fieldHeight);
+      field.show();
       return true;
     },
-    [addBead, fieldHeight, fieldWidth, triggerBubbleBurst],
+    [triggerBubbleBurst],
   );
 
   const unwrapProductGroups = useCallback(() => {
-    const engine = engineRef.current;
-    const productGroups = entitiesRef.current.filter((entity) => entity.role === 'product' && isBurstableWrappedGroup(entity));
-    if (!engine || productGroups.length === 0) {
+    const field = fieldRef.current;
+    const productGroups = field?.getEntities().filter((entity) => entity.role === 'product' && isBurstableWrappedGroup(entity)) ?? [];
+    if (!field || productGroups.length === 0) {
       return false;
     }
 
@@ -889,64 +759,21 @@ export function MarumaruGame({
     const releaseSign: BeadSign = totalValue < 0 ? -1 : 1;
     const releaseCount = Math.abs(totalValue);
     const center = getEntityCenter(productGroups);
-    removeBodies(engine, productGroups);
-    entitiesRef.current = entitiesRef.current.filter((entity) => !productGroups.some((product) => product.id === entity.id));
+    field.remove(productGroups);
 
     if (releaseCount > 0) {
-      addReleasedBeads(releaseCount, releaseSign, center);
+      field.addReleasedBeads(releaseCount, releaseSign, center);
     }
 
     const evaluatedTokens = evaluateExpressionOnEquals(expressionTokens);
     expressionTokensRef.current = evaluatedTokens;
     expressionHistoryRef.current = stripExpressionResult(evaluatedTokens);
     setExpressionTokens(evaluatedTokens);
-    publishBeads(beadFrameStore, setBeads, entitiesRef.current, fieldWidth, fieldHeight);
+    field.show();
     return true;
-  }, [addReleasedBeads, expressionTokens, fieldHeight, fieldWidth]);
+  }, [expressionTokens]);
 
-  const unwrapProductGroup = useCallback(
-    (productGroupId: string) => {
-      const engine = engineRef.current;
-      const productGroup = entitiesRef.current.find((entity) => entity.id === productGroupId && isBurstableWrappedGroup(entity));
-      if (!engine || !productGroup) {
-        return false;
-      }
-
-      Matter.Composite.remove(engine.world, productGroup.body);
-      entitiesRef.current = entitiesRef.current.filter((entity) => entity.id !== productGroup.id);
-
-      addReleasedBeads(productGroup.count, productGroup.sign, productGroup.body.position);
-      publishBeads(beadFrameStore, setBeads, entitiesRef.current, fieldWidth, fieldHeight);
-      return true;
-    },
-    [addReleasedBeads, fieldHeight, fieldWidth],
-  );
-
-  const unwrapBeadGroup = useCallback(
-    (beadId: string) => {
-      const engine = engineRef.current;
-      const group = entitiesRef.current.find((entity) => entity.id === beadId);
-      if (!engine || !group || group.value !== 1 || group.count <= 1) {
-        return false;
-      }
-
-      Matter.Composite.remove(engine.world, group.body);
-      entitiesRef.current = entitiesRef.current.filter((entity) => entity.id !== group.id);
-
-      for (let index = 0; index < group.count; index += 1) {
-        const angle = -Math.PI / 2 + (Math.PI * 2 * index) / group.count;
-        const ring = 16 + Math.floor(index / 10) * 8;
-        addBead(1, 1, group.sign, group.body.position.x + Math.cos(angle) * ring, group.body.position.y + Math.sin(angle) * ring, false, {
-          x: Math.cos(angle) * 1.9,
-          y: Math.sin(angle) * 1.1,
-        });
-      }
-
-      publishBeads(beadFrameStore, setBeads, entitiesRef.current, fieldWidth, fieldHeight);
-      return true;
-    },
-    [addBead, fieldHeight, fieldWidth],
-  );
+  const unwrapBeadGroup = useCallback((beadId: string) => fieldRef.current?.unwrapGroup(beadId) ?? false, []);
 
   useEffect(() => {
     if (!divisionFailedAnimation) {
@@ -974,7 +801,7 @@ export function MarumaruGame({
         return;
       }
 
-      const fieldBubble = findAutoBurstFieldBubble(entitiesRef.current, fieldWidth, fieldHeight);
+      const fieldBubble = findAutoBurstFieldBubble(fieldRef.current?.getEntities() ?? [], fieldWidth, fieldHeight);
       if (!fieldBubble) {
         return;
       }
@@ -1067,11 +894,11 @@ export function MarumaruGame({
       expressionTokensRef.current = nextTokens;
       expressionHistoryRef.current = stripExpressionResult(nextTokens);
       setExpressionTokens(nextTokens);
-      addReleasedBeads(bubble.count, sign, { x: bubble.x, y: bubble.y });
+      fieldRef.current?.addReleasedBeads(bubble.count, sign, { x: bubble.x, y: bubble.y });
       resetOperatorSelection();
       notePositionAfterMove(hasPriorValue ? activeOperator : undefined);
     },
-    [addReleasedBeads, divideWrappedGroup, isClear, isFailed, markBubbleInteraction, multiplyWrappedGroup, operatorUsage, playBubblePopSfx, triggerBubbleBurst],
+    [divideWrappedGroup, isClear, isFailed, markBubbleInteraction, multiplyWrappedGroup, operatorUsage, playBubblePopSfx, triggerBubbleBurst],
   );
 
   // Called once a bubble has gone in. Everything is read from refs that the move has just set, so
@@ -1118,8 +945,8 @@ export function MarumaruGame({
     setPendingBubbles(position.pendingBubbles);
     setOperatorUsage(position.operatorUsage);
     if (position.total !== 0) {
-      addReleasedBeads(Math.abs(position.total), position.total < 0 ? -1 : 1, { x: fieldWidth / 2, y: fieldHeight * 0.42 });
-      publishBeads(beadFrameStore, setBeads, entitiesRef.current, fieldWidth, fieldHeight);
+      fieldRef.current?.addReleasedBeads(Math.abs(position.total), position.total < 0 ? -1 : 1, { x: fieldWidth / 2, y: fieldHeight * 0.42 });
+      fieldRef.current?.show();
     }
     expressionTokensRef.current = position.tokens;
     expressionHistoryRef.current = stripExpressionResult(position.tokens);
@@ -1174,10 +1001,11 @@ export function MarumaruGame({
   const canBoardBecomeReadyForPriorityOperation = () => (getPendingOperationExpressionValue(expressionTokensRef.current) ?? 0) > 0;
 
   const isBoardBusyForPriorityOperation = () => {
-    const snapshots = toSnapshots(entitiesRef.current);
+    const field = fieldRef.current;
+    const snapshots = toSnapshots(field?.getEntities() ?? []);
     return Boolean(
-      mergeAnimationRef.current ||
-      annihilationAnimationRef.current ||
+      field?.getMergeAnimation() ||
+      field?.getAnnihilationAnimation() ||
       divisionSplitAnimationRef.current ||
       divisionFailedAnimationRef.current ||
       multiplicationExpansionAnimationRef.current ||
@@ -1198,30 +1026,25 @@ export function MarumaruGame({
    * has seen enough of it: the rest is skipped, and the move happens now.
    */
   const settleBoardNow = () => {
-    const engine = engineRef.current;
+    const field = fieldRef.current;
     const amount = getPendingOperationExpressionValue(expressionTokensRef.current);
-    if (!engine || amount === undefined || amount <= 0 || !Number.isInteger(amount)) {
+    if (!field || amount === undefined || amount <= 0 || !Number.isInteger(amount)) {
       return false;
     }
 
-    const entities = entitiesRef.current;
+    const entities = field.getEntities();
     const positive = entities.filter((entity) => entity.sign > 0);
     const center = positive.length > 0 ? getEntityCenter(positive) : entities.length > 0 ? getEntityCenter(entities) : { x: fieldWidth / 2, y: fieldHeight * 0.42 };
-    removeBodies(engine, entities);
-    entitiesRef.current = [];
-    // Nothing that was going on with those maru goes on. The refs are what the board is asked
-    // about before the screen is drawn again, so they are cleared here too.
+    field.remove(entities);
+    // Nothing that was going on with those maru goes on. The ref is what the board is asked
+    // about before the screen is drawn again, so it is cleared here too.
     boardSettledCountRef.current += 1;
-    mergeAnimationRef.current = undefined;
-    annihilationAnimationRef.current = undefined;
+    field.stopReactions();
     multiplicationExpansionAnimationRef.current = undefined;
-    setMergeAnimation(undefined);
-    setAnnihilationAnimation(undefined);
     setMultiplicationExpansionAnimation(undefined);
-    mergeReadySinceRef.current = undefined;
     // Where the maru were; the field keeps whatever is put on it inside itself.
-    addReleasedBeads(amount, 1, center);
-    publishBeads(beadFrameStore, setBeads, entitiesRef.current, fieldWidth, fieldHeight);
+    field.addReleasedBeads(amount, 1, center);
+    field.show();
     playMergeSfx();
     return true;
   };
@@ -1441,10 +1264,11 @@ export function MarumaruGame({
     const startedAt = Date.now();
 
     while (dentakuAutomationRunRef.current === runId && Date.now() - startedAt < 8000) {
-      const snapshots = toSnapshots(entitiesRef.current);
+      const field = fieldRef.current;
+      const snapshots = toSnapshots(field?.getEntities() ?? []);
       const isBusy = Boolean(
-        mergeAnimationRef.current ||
-        annihilationAnimationRef.current ||
+        field?.getMergeAnimation() ||
+        field?.getAnnihilationAnimation() ||
         divisionSplitAnimationRef.current ||
         divisionFailedAnimationRef.current ||
         multiplicationExpansionAnimationRef.current ||
@@ -1572,8 +1396,8 @@ export function MarumaruGame({
     pendingBubblesRef.current = [];
     setPendingBubbles([]);
     if (dentakuPractice.answer > 0) {
-      addReleasedBeads(dentakuPractice.answer, 1, { x: fieldWidth / 2, y: fieldHeight * 0.42 });
-      publishBeads(beadFrameStore, setBeads, entitiesRef.current, fieldWidth, fieldHeight);
+      fieldRef.current?.addReleasedBeads(dentakuPractice.answer, 1, { x: fieldWidth / 2, y: fieldHeight * 0.42 });
+      fieldRef.current?.show();
     }
     const tokens = [
       ...dentakuPractice.operands.flatMap((operand, index) => (index === 0 ? [String(operand)] : [dentakuPractice.operators[index - 1], String(operand)])),
@@ -1736,338 +1560,68 @@ export function MarumaruGame({
     });
   }, [mode, pendingBubbles, total, unwrapProductGroups]);
 
-  const moveBead = useCallback(
-    (beadId: string, x: number, y: number) => {
-      const entity = entitiesRef.current.find((candidate) => candidate.id === beadId);
-      if (!entity) {
-        return;
-      }
-
-      const radius = getEntityRadius(entity.value, entity.count);
-      Matter.Body.setPosition(entity.body, {
-        x: clamp(x, radius, fieldWidth - radius),
-        y: clamp(y, radius, fieldHeight - radius),
-      });
-      Matter.Body.setVelocity(entity.body, { x: 0, y: 0 });
-      Matter.Body.setAngularVelocity(entity.body, 0);
-      publishBeads(beadFrameStore, setBeads, entitiesRef.current, fieldWidth, fieldHeight);
-    },
-    [fieldHeight, fieldWidth],
-  );
-
-  const updateMergeAnimation = useCallback(
-    (now: number) => {
-      if (!mergeAnimation) {
-        return;
-      }
-
-      const animationDuration = mergeAnimation.value === 1 ? UNIT_MERGE_ANIMATION_MS : MERGE_ANIMATION_MS;
-      const progress = clamp((now - mergeAnimation.startedAt) / animationDuration, 0, 1);
-      const mergingIds = new Set(mergeAnimation.beadIds);
-      for (const entity of entitiesRef.current) {
-        if (!mergingIds.has(entity.id)) {
-          continue;
-        }
-
-        const alignTarget = getMergeAnimationTarget(entity.id, mergeAnimation, progress);
-        const dx = alignTarget.x - entity.body.position.x;
-        const dy = alignTarget.y - entity.body.position.y;
-        const pull = mergeAnimation.value === 1 && progress < 0.72 ? 0.22 + progress * 0.34 : 0.16 + progress * 0.52;
-        Matter.Body.setVelocity(entity.body, {
-          x: dx * pull,
-          y: dy * pull,
-        });
-        Matter.Body.setAngularVelocity(entity.body, 0);
-      }
-
-      if (progress < 1) {
-        return;
-      }
-
-      const engine = engineRef.current;
-      if (!engine) {
-        return;
-      }
-
-      const mergingEntities = entitiesRef.current.filter((entity) => mergingIds.has(entity.id));
-      if (mergingEntities.length === 0) {
-        setMergeAnimation(undefined);
-        lastMergeAtRef.current = now;
-        return;
-      }
-
-      removeBodies(engine, mergingEntities);
-      entitiesRef.current = entitiesRef.current.filter((entity) => !mergingIds.has(entity.id));
-      addBead(mergeAnimation.nextValue, 1, mergeAnimation.sign, mergeAnimation.center.x, Math.max(58, mergeAnimation.center.y - 8), true);
-      setMergeAnimation(undefined);
-      lastMergeAtRef.current = now;
-    },
-    [addBead, mergeAnimation],
-  );
-
-  const updateAnnihilationAnimation = useCallback(
-    (now: number) => {
-      if (!annihilationAnimation) {
-        return;
-      }
-
-      const progress = clamp((now - annihilationAnimation.startedAt) / ANNIHILATION_ANIMATION_MS, 0, 1);
-      const annihilatingIds = new Set(annihilationAnimation.beadIds);
-      for (const entity of entitiesRef.current) {
-        if (!annihilatingIds.has(entity.id)) {
-          continue;
-        }
-
-        const dx = annihilationAnimation.center.x - entity.body.position.x;
-        const dy = annihilationAnimation.center.y - entity.body.position.y;
-        const pull = 0.18 + progress * 0.42;
-        Matter.Body.setVelocity(entity.body, {
-          x: dx * pull,
-          y: dy * pull,
-        });
-        Matter.Body.setAngularVelocity(entity.body, 0);
-      }
-
-      if (progress < 1) {
-        return;
-      }
-
-      const engine = engineRef.current;
-      if (!engine) {
-        return;
-      }
-
-      const annihilatingEntities = entitiesRef.current.filter((entity) => annihilatingIds.has(entity.id));
-      removeBodies(engine, annihilatingEntities);
-      entitiesRef.current = entitiesRef.current.filter((entity) => !annihilatingIds.has(entity.id));
-      setAnnihilationAnimation(undefined);
-    },
-    [annihilationAnimation],
-  );
-
-  const updateDivisionSplitAnimation = useCallback(
-    (now: number) => {
-      if (!divisionSplitAnimation) {
-        return;
-      }
-
-      // The overlay moves by itself; here it is only taken away when its time is up.
-      if (now - divisionSplitAnimation.startedAt >= DIVISION_SPLIT_ANIMATION_MS) {
-        setDivisionSplitAnimation(undefined);
-      }
-    },
-    [divisionSplitAnimation],
-  );
-
-  const updateBubbleBurstAnimations = useCallback((now: number) => {
-    setBubbleBurstAnimations((current) => {
-      if (current.length === 0) {
-        return current;
-      }
-      const next = current.filter((animation) => now - animation.startedAt < BUBBLE_BURST_ANIMATION_MS);
-      return next.length === current.length ? current : next;
-    });
+  const moveBead = useCallback((beadId: string, x: number, y: number) => {
+    fieldRef.current?.moveTo(beadId, x, y);
   }, []);
+
+  // The overlays of a division and of a burst move by themselves; here they are only taken away
+  // when their time is up.
+  useEffect(() => {
+    if (!divisionSplitAnimation) {
+      return undefined;
+    }
+
+    const remaining = divisionSplitAnimation.startedAt + DIVISION_SPLIT_ANIMATION_MS - Date.now();
+    const timeout = setTimeout(() => setDivisionSplitAnimation((current) => (current === divisionSplitAnimation ? undefined : current)), Math.max(0, remaining));
+    return () => clearTimeout(timeout);
+  }, [divisionSplitAnimation]);
+
+  useEffect(() => {
+    if (bubbleBurstAnimations.length === 0) {
+      return undefined;
+    }
+
+    const firstOver = Math.min(...bubbleBurstAnimations.map((animation) => animation.startedAt)) + BUBBLE_BURST_ANIMATION_MS;
+    const timeout = setTimeout(() => {
+      // A timer may ring a moment early. The burst it rang for goes all the same.
+      const now = Math.max(Date.now(), firstOver);
+      setBubbleBurstAnimations((current) => current.filter((animation) => now - animation.startedAt < BUBBLE_BURST_ANIMATION_MS));
+    }, Math.max(0, firstOver - Date.now()));
+    return () => clearTimeout(timeout);
+  }, [bubbleBurstAnimations]);
 
   const startDragBead = useCallback((beadId: string) => {
     playBeadTouchSfx();
-    const entity = entitiesRef.current.find((candidate) => candidate.id === beadId);
-    if (entity) {
-      Matter.Body.setStatic(entity.body, true);
-      Matter.Body.setVelocity(entity.body, { x: 0, y: 0 });
-      Matter.Body.setAngularVelocity(entity.body, 0);
-    }
+    fieldRef.current?.hold(beadId);
     draggingBeadIdRef.current = beadId;
     setDraggingBeadId(beadId);
   }, [playBeadTouchSfx]);
 
   const endDragBead = useCallback((beadId: string) => {
-    const entity = entitiesRef.current.find((candidate) => candidate.id === beadId);
-    if (entity) {
-      Matter.Body.setStatic(entity.body, false);
-      Matter.Body.setVelocity(entity.body, { x: 0, y: 0 });
-      Matter.Body.setAngularVelocity(entity.body, 0);
-    }
+    fieldRef.current?.letGo(beadId);
     if (draggingBeadIdRef.current === beadId) {
       draggingBeadIdRef.current = undefined;
       setDraggingBeadId(undefined);
     }
   }, []);
 
-  const moveBubble = useCallback(
-    (bubbleId: string, x: number, y: number) => {
+  // A waiting bubble that is carried about is moved where it stands (see `DraggableBubbleView`).
+  // This screen says where it may go, and hears where it is once it is put down.
+  const carryBubble = useCallback(
+    (bubble: PendingBubble, x: number, y: number) => {
       markBubbleInteraction();
-      setPendingBubbles((current) =>
-        current.map((bubble) => {
-          if (bubble.id !== bubbleId) {
-            return bubble;
-          }
-
-          const radius = getEntityRadius(1, bubble.count);
-          return {
-            ...bubble,
-            x: clamp(x, radius, fieldWidth - radius),
-            y: clamp(y, radius, Math.max(radius, fieldHeight * 0.36)),
-          };
-        }),
-      );
+      return getWaitingBubblePlace(bubble.count, x, y, fieldWidth, fieldHeight);
     },
     [fieldHeight, fieldWidth, markBubbleInteraction],
   );
 
-  const splitHigherBead = useCallback(
-    (higherBeadId: string, lowerValue: PlaceValue) => {
-      const engine = engineRef.current;
-      const higherEntity = entitiesRef.current.find((entity) => entity.id === higherBeadId);
-      if (!engine || !higherEntity) {
-        return;
-      }
+  const putBubbleDown = useCallback((bubbleId: string, x: number, y: number) => {
+    setPendingBubbles((current) => current.map((bubble) => (bubble.id === bubbleId ? { ...bubble, x, y } : bubble)));
+  }, []);
 
-      Matter.Composite.remove(engine.world, higherEntity.body);
-      entitiesRef.current = entitiesRef.current.filter((entity) => entity.id !== higherBeadId);
-
-      for (let index = 0; index < 10; index += 1) {
-        const angle = -Math.PI / 2 + (Math.PI * 2 * index) / 10;
-        const x = higherEntity.body.position.x + Math.cos(angle) * 20;
-        const y = higherEntity.body.position.y + Math.sin(angle) * 20;
-        addBead(lowerValue, 1, higherEntity.sign, x, y, false, {
-          x: Math.cos(angle) * 2.2,
-          y: Math.sin(angle) * 1.2,
-        });
-      }
-    },
-    [addBead],
-  );
-
-  const settleMergeIfReady = useCallback(
-    (now: number) => {
-      const snapshots = toSnapshots(entitiesRef.current);
-      const cluster = findMergeCluster(snapshots);
-      if (!cluster) {
-        mergeReadySinceRef.current = undefined;
-        return;
-      }
-
-      if (cluster.value === 1 && !isUnitMergeSettled(cluster, entitiesRef.current, fieldHeight)) {
-        mergeReadySinceRef.current = undefined;
-        return;
-      }
-
-      const cooldown = cluster.value === 1 ? UNIT_MERGE_COOLDOWN_MS : MERGE_COOLDOWN_MS;
-      if (now - lastMergeAtRef.current < cooldown) {
-        return;
-      }
-
-      if (cluster.value === 1) {
-        mergeReadySinceRef.current ??= now;
-        if (now - mergeReadySinceRef.current < UNIT_MERGE_READY_DELAY_MS) {
-          return;
-        }
-      } else {
-        mergeReadySinceRef.current = undefined;
-      }
-
-      const latestCluster = findMergeCluster(toSnapshots(entitiesRef.current));
-      if (!latestCluster) {
-        mergeReadySinceRef.current = undefined;
-        return;
-      }
-
-      if (latestCluster.value === 1 && !isUnitMergeSettled(latestCluster, entitiesRef.current, fieldHeight)) {
-        mergeReadySinceRef.current = undefined;
-        return;
-      }
-
-      const nextPlaceValue = getNextPlaceValue(latestCluster.value);
-      const engine = engineRef.current;
-      if (!engine || !nextPlaceValue) {
-        return;
-      }
-
-      setMergeAnimation({
-        id: `merge-${now}`,
-        value: latestCluster.value,
-        sign: latestCluster.sign,
-        beadIds: latestCluster.beadIds,
-        center: latestCluster.center,
-        startedAt: now,
-        nextValue: nextPlaceValue,
-      });
-      playMergeSfx();
-      mergeReadySinceRef.current = undefined;
-    },
-    [fieldHeight, playMergeSfx],
-  );
-
-  useEffect(() => {
-    let frame = 0;
-    let lastTime = Date.now();
-
-    const tick = () => {
-      const engine = engineRef.current;
-      if (!engine) {
-        frame = requestAnimationFrame(tick);
-        return;
-      }
-
-      const now = Date.now();
-      const delta = Math.min(32, now - lastTime);
-      lastTime = now;
-      applyBeadForces(entitiesRef.current, draggingBeadIdRef.current);
-      updateAnnihilationAnimation(now);
-      updateDivisionSplitAnimation(now);
-      updateMergeAnimation(now);
-      updateBubbleBurstAnimations(now);
-      Matter.Engine.update(engine, delta);
-      keepBodiesInsideField(fieldWidth, fieldHeight, entitiesRef.current);
-      if (isPriorityOperator(expressionTokensRef.current[expressionTokensRef.current.length - 1])) {
-        wrapMultiplicandForMultiplication(expressionTokensRef.current);
-      }
-      if (!mergeAnimation && !annihilationAnimation) {
-        const productCollision = findProductBubbleCollision(entitiesRef.current, now);
-        if (productCollision) {
-          unwrapProductGroup(productCollision.productGroupId);
-        }
-        const pair = productCollision ? undefined : findAnnihilationPair(toSnapshots(entitiesRef.current));
-        if (pair) {
-          playAnnihilationSfx();
-          setAnnihilationAnimation({
-            id: `annihilation-${now}`,
-            beadIds: pair.beadIds,
-            center: pair.center,
-            startedAt: now,
-          });
-        } else {
-          const decomposition = productCollision ? undefined : findDecompositionPair(toSnapshots(entitiesRef.current));
-          if (decomposition) {
-            splitHigherBead(decomposition.higherBeadId, decomposition.lowerValue);
-          } else {
-            settleMergeIfReady(now);
-          }
-        }
-      }
-      // Moving maru redraw only the maru layer; this screen hears about it when the set of maru changes.
-      publishBeads(beadFrameStore, setBeads, entitiesRef.current, fieldWidth, fieldHeight);
-      frame = requestAnimationFrame(tick);
-    };
-
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [
-    annihilationAnimation,
-    fieldHeight,
-    fieldWidth,
-    mergeAnimation,
-    playAnnihilationSfx,
-    settleMergeIfReady,
-    splitHigherBead,
-    unwrapProductGroup,
-    updateAnnihilationAnimation,
-    updateBubbleBurstAnimations,
-    updateDivisionSplitAnimation,
-    updateMergeAnimation,
-    wrapMultiplicandForMultiplication,
-  ]);
+  // The field goes on with every frame of the screen. It listens once, for as long as the board
+  // is there, and always to the field of the stage that is being played.
+  useFrame((_now, frameTime) => fieldRef.current?.advance(frameTime));
 
   const playNextStage = () => {
     playUiActionSfx();
@@ -2225,8 +1779,9 @@ export function MarumaruGame({
             isMultiplier={activePendingOperator === '×'}
             isDivider={activePendingOperator === '÷'}
             isHinting={shouldPulsePendingBubbles}
-            onBurst={dentakuPractice ? () => undefined : burstBubble}
-            onMove={dentakuPractice ? () => undefined : moveBubble}
+            onBurst={dentakuPractice ? undefined : burstBubble}
+            onCarry={dentakuPractice ? undefined : carryBubble}
+            onPutDown={putBubbleDown}
           />
         );
       })}
@@ -2337,27 +1892,4 @@ export function MarumaruGame({
       />
     </View>
   );
-}
-
-/**
- * Shows the maru as they are now: the maru layer gets the new positions, and the game screen is
- * told only if the set of maru changed.
- */
-function publishBeads(
-  store: BeadFrameStore,
-  setBeads: Dispatch<SetStateAction<BeadSnapshot[]>>,
-  entities: BeadEntity[],
-  fieldWidth: number,
-  fieldHeight: number,
-) {
-  const next = toSnapshots(entities, { width: fieldWidth, height: fieldHeight });
-  // Positions are drawn on whole screen pixels anyway. Snapping them here means a maru that only
-  // swayed by a fraction of a pixel is not drawn again.
-  const pixelRatio = PixelRatio.get();
-  for (const bead of next) {
-    bead.x = snapToPixel(bead.x, pixelRatio);
-    bead.y = snapToPixel(bead.y, pixelRatio);
-  }
-  store.publish(next);
-  setBeads((current) => keepSameMaru(current, next));
 }
