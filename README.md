@@ -90,6 +90,8 @@ npm run make:site-pictures  # タブのアイコン、iPhone のホーム画面�
 
 `make:site-pictures` のあとは、アイコンなら `scripts/write-pages.mjs` の `ICON_VERSION`、カードなら `src/site/pages.mjs` の `CARD_VERSION` を 1 つ上げます。ブラウザや SNS は、同じアドレスの絵を長く覚えているためです。Android などで使うアプリのアイコン(`public/icons/`)の元の絵は `assets/icon-marumaru.svg` です。
 
+`public/ogp.png` は以前の共有カードの絵です。新しいカードには使いませんが、前に貼られたリンクがいまも読みに来るので、消さずに残しています。
+
 書き出した結果は、次で GitHub Pages と同じように配信して確かめられます。
 
 ```sh
