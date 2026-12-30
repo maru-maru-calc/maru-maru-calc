@@ -37,7 +37,6 @@ export const styles = StyleSheet.create({
     elevation: 1,
   },
   depthBackgroundBubble: {
-    position: 'absolute',
     borderWidth: 4,
     borderColor: 'rgba(125, 211, 252, 0.42)',
     backgroundColor: 'rgba(255, 255, 255, 0.28)',
@@ -47,16 +46,14 @@ export const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
     zIndex: 2,
   },
+  // Clear until the backdrop says how deep the screen is (see DepthBackdrop).
   depthShade: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: '#082F49',
+    opacity: 0,
   },
   depthFish: {
-    position: 'absolute',
     zIndex: 3,
-  },
-  depthFishReacting: {
-    zIndex: 4,
   },
   softPatch: {
     position: 'absolute',

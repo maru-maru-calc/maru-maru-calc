@@ -3,13 +3,34 @@ import { BeadSnapshot } from './types';
 export type OperatorSymbol = '+' | '-' | '×' | '÷';
 
 export function getDisplayBeadsForPendingPriorityExpression(beads: BeadSnapshot[], expressionTokens: string[]) {
+  return getDisplayBeadsForPendingAmount(beads, getPendingPriorityAmount(expressionTokens));
+}
+
+/**
+ * The amount a × or ÷ at the end of the line is waiting to act on. Nothing when the line does not
+ * end in one, or when the amount is not a whole number above zero.
+ */
+export function getPendingPriorityAmount(expressionTokens: string[]) {
   const normalizedTokens = normalizeExpressionTokens(expressionTokens);
   if (!isPriorityOperator(normalizedTokens[normalizedTokens.length - 1])) {
-    return beads;
+    return undefined;
   }
 
   const expressionValue = getPendingOperationExpressionValue(normalizedTokens);
   if (expressionValue === undefined || expressionValue <= 0 || !Number.isInteger(expressionValue)) {
+    return undefined;
+  }
+
+  return expressionValue;
+}
+
+/**
+ * The maru as they are shown while a × or ÷ waits for `pendingAmount` (see
+ * `getPendingPriorityAmount`): everything that is not taken away stands as one bubble of that
+ * amount. With nothing waiting, the maru as they are.
+ */
+export function getDisplayBeadsForPendingAmount(beads: BeadSnapshot[], pendingAmount: number | undefined) {
+  if (pendingAmount === undefined) {
     return beads;
   }
 
@@ -18,7 +39,7 @@ export function getDisplayBeadsForPendingPriorityExpression(beads: BeadSnapshot[
     return beads;
   }
 
-  if (positiveBeads.length === 1 && positiveBeads[0].role === 'multiplicand' && getBeadUnitCount(positiveBeads[0]) === expressionValue) {
+  if (positiveBeads.length === 1 && positiveBeads[0].role === 'multiplicand' && getBeadUnitCount(positiveBeads[0]) === pendingAmount) {
     return beads;
   }
 
@@ -29,7 +50,7 @@ export function getDisplayBeadsForPendingPriorityExpression(beads: BeadSnapshot[
     {
       id: 'expression-wrap-preview',
       value: 1,
-      count: expressionValue,
+      count: pendingAmount,
       sign: 1,
       role: 'multiplicand',
       x: center.x,

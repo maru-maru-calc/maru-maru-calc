@@ -1020,6 +1020,90 @@ test('a press on a bubble that the phone cuts off still bursts it', async ({ bro
   await context.close();
 });
 
+test('a waiting bubble that is carried is moved where it stands, and is drawn again only when it is put down', async ({ browser }) => {
+  // Every step of the finger used to draw the whole game again, to draw the bubble at its new
+  // place. On a slow phone that took longer than a frame, and the bubble trailed behind the
+  // finger. Now the bubble's element is moved, and the game hears where it is once it is put down.
+  const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  await page.goto('/p/1');
+  const waiting = page.locator('[data-testid^="pending-bubble-"]');
+  await expect(waiting).toHaveCount(3);
+  const device = await context.newCDPSession(page);
+  // The 6 is the bubble on the right, and the one in front where two of them overlap.
+  const carriedBubble = page.locator('[data-testid^="pending-bubble-6-"]').first();
+  const centerOf = async () => {
+    const box = (await carriedBubble.boundingBox()) as { x: number; y: number; width: number; height: number };
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  const drawnAt = () => carriedBubble.evaluate((element) => `${(element as HTMLElement).style.left} ${(element as HTMLElement).style.top}`);
+  const start = await centerOf();
+  const drawnAtStart = await drawnAt();
+
+  // Watched from the first touch on: every change to the waiting bubbles, and to anything inside them.
+  await page.evaluate(() => {
+    const bubbles = Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="pending-bubble-"]'));
+    const carried = bubbles.find((element) => element.getAttribute('data-testid')?.startsWith('pending-bubble-6-'));
+    const seen = { places: [] as string[], drawnAt: [] as string[], other: [] as string[] };
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        const target = record.target as HTMLElement;
+        if (record.type === 'attributes' && record.attributeName === 'style' && target === carried) {
+          seen.places.push(target.style.transform);
+          seen.drawnAt.push(`${target.style.left} ${target.style.top}`);
+        } else {
+          seen.other.push(`${record.type} ${record.attributeName ?? ''} on ${target.getAttribute?.('data-testid') ?? target.nodeName}`);
+        }
+      }
+    });
+    for (const element of bubbles) {
+      observer.observe(element, { attributes: true, childList: true, characterData: true, subtree: true });
+    }
+    (window as unknown as { seenWhileCarried: typeof seen }).seenWhileCarried = seen;
+  });
+
+  // Carried ten small steps to the left, and held there.
+  const finger = { x: Math.round(start.x), y: Math.round(start.y) };
+  await device.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [finger] });
+  for (let step = 1; step <= 10; step += 1) {
+    await device.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: finger.x - step * 8, y: finger.y }] });
+    await page.waitForTimeout(30);
+  }
+  const seen = await page.evaluate(() => (window as unknown as { seenWhileCarried: { places: string[]; drawnAt: string[]; other: string[] } }).seenWhileCarried);
+  // It followed the finger, step by step ...
+  expect(new Set(seen.places).size).toBeGreaterThanOrEqual(8);
+  const held = await centerOf();
+  expect(start.x - held.x).toBeGreaterThan(60);
+  expect(start.x - held.x).toBeLessThanOrEqual(82);
+  // ... by being moved from where it was drawn: it was not drawn at another place, nothing inside
+  // it was touched, and the other bubbles were left alone.
+  expect([...new Set(seen.drawnAt)]).toEqual([drawnAtStart]);
+  expect(seen.other).toEqual([]);
+
+  // The touch is cut off, so the bubble is put down without bursting. Now it is drawn where it was
+  // carried to, and it has not moved by that.
+  await device.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+  await expect.poll(drawnAt).not.toBe(drawnAtStart);
+  expect(await carriedBubble.evaluate((element) => (element as HTMLElement).style.transform)).toBe('');
+  const putDown = await centerOf();
+  expect(Math.abs(putDown.x - held.x)).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(putDown.y - held.y)).toBeLessThanOrEqual(0.5);
+  await expect(waiting).toHaveCount(3);
+
+  // Taken up again, it goes on from where it is, and bursts there when it is let go.
+  const again = { x: Math.round(putDown.x), y: Math.round(putDown.y) };
+  await device.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [again] });
+  for (let step = 1; step <= 5; step += 1) {
+    await device.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: again.x + step * 8, y: again.y }] });
+    await page.waitForTimeout(30);
+  }
+  expect((await centerOf()).x - putDown.x).toBeGreaterThan(30);
+  await device.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(waiting).toHaveCount(2);
+  await expect(page.locator('[data-testid^="bead-"]')).toHaveCount(6);
+  await context.close();
+});
+
 test('an address that asks for a puzzle there is not opens the start, as any visit does', async ({ page }) => {
   await page.goto('/puzzle?p=0');
   await expect(page.getByTestId('stage-goal-number')).toHaveText('#0');

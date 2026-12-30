@@ -110,23 +110,21 @@ function pickMergeBeads(beads: BeadSnapshot[]) {
   return mergeBeads;
 }
 
+/**
+ * Everything that can be reached from `startBead` by going from maru to maru no further apart
+ * than `clusterRadius`, the nearest ones first. Asked on every step of the field while ten of a
+ * kind wait to merge, so each maru is taken up once and none is looked at again after that.
+ */
 function findConnectedBeads(startBead: BeadSnapshot, beads: BeadSnapshot[], clusterRadius: number) {
-  const connectedBeads: BeadSnapshot[] = [];
-  const queuedBeads = [startBead];
-  const visitedIds = new Set<string>();
+  const connectedBeads: BeadSnapshot[] = [startBead];
+  const takenBeads = new Set<BeadSnapshot>(connectedBeads);
 
-  while (queuedBeads.length > 0) {
-    const bead = queuedBeads.shift();
-    if (!bead || visitedIds.has(bead.id)) {
-      continue;
-    }
-
-    visitedIds.add(bead.id);
-    connectedBeads.push(bead);
-
+  for (let next = 0; next < connectedBeads.length; next += 1) {
+    const bead = connectedBeads[next];
     for (const candidate of beads) {
-      if (!visitedIds.has(candidate.id) && getDistance(bead, candidate) <= clusterRadius) {
-        queuedBeads.push(candidate);
+      if (!takenBeads.has(candidate) && getDistance(bead, candidate) <= clusterRadius) {
+        takenBeads.add(candidate);
+        connectedBeads.push(candidate);
       }
     }
   }
