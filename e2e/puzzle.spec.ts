@@ -365,6 +365,65 @@ test('a wide window with room to spare shows the board bigger, and a dragged mar
   expect(Math.abs(held[1] - (startY - 90))).toBeLessThan(5);
 });
 
+test('in Safari, a board that is shown enlarged or shrunk keeps no drifting part as a picture of its own', async ({ browser }) => {
+  // A part that moves by the frame tells the browser so, and the browser keeps it as a picture of
+  // its own: moving it then paints nothing. Safari makes that picture at the part's own size and
+  // stretches it to the size the board is shown at. On a wide screen, where the board is shown
+  // bigger, the decorative bubbles were blurred, and the number bubbles under them as well.
+  // Safari is told by its name here; the board is the real one.
+  const SAFARI = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15';
+  /** The hints the parts of the board give, counted: "transform, opacity" for a part that drifts and fades, "transform" for a maru. */
+  const keptAsPictures = (page: Page) =>
+    page.evaluate(() => {
+      const counts: Record<string, number> = {};
+      for (const element of Array.from(document.querySelectorAll('[data-testid="fit-to-screen"] *'))) {
+        const hint = getComputedStyle(element).willChange;
+        if (hint !== 'auto') {
+          counts[hint] = (counts[hint] ?? 0) + 1;
+        }
+      }
+      return counts;
+    });
+  const open = async (userAgent: string | undefined, width: number, height: number) => {
+    const context = await browser.newContext({ userAgent, viewport: { width, height } });
+    const page = await context.newPage();
+    await openPuzzle(page, 1);
+    await expect(page.locator('[data-testid^="background-bubble-"]')).not.toHaveCount(0);
+    // A bubble goes in, so that there are maru in the bowl too.
+    await page.locator('[data-testid^="pending-bubble-6-"]').first().click();
+    await expect(page.locator('[data-testid^="bead-"]')).toHaveCount(6);
+    return { context, page };
+  };
+
+  // Enlarged (a wide window) and shrunk (a window too short for the board): no drifting part is
+  // kept. The maru are, as they have been all along.
+  for (const [width, height, scale] of [
+    [1280, 720, 1.5],
+    [500, 560, 0.875],
+  ]) {
+    const { context, page } = await open(SAFARI, width, height);
+    expect(await boardScale(page)).toBeCloseTo(scale, 3);
+    expect(await keptAsPictures(page)).toEqual({ transform: 6 });
+    await context.close();
+  }
+
+  // At its own size the pictures are as sharp as the rest, and the drifting parts are kept.
+  const upright = await open(SAFARI, 390, 844);
+  expect(await boardScale(upright.page)).toBe(1);
+  const keptUpright = await keptAsPictures(upright.page);
+  expect(keptUpright.transform).toBe(6);
+  expect(keptUpright['transform, opacity']).toBeGreaterThan(0);
+  await upright.context.close();
+
+  // Chrome makes the picture again at the size it is seen, and keeps the parts at any size.
+  const chrome = await open(undefined, 1280, 720);
+  expect(await boardScale(chrome.page)).toBeCloseTo(1.5, 3);
+  const keptInChrome = await keptAsPictures(chrome.page);
+  expect(keptInChrome.transform).toBe(6);
+  expect(keptInChrome['transform, opacity']).toBeGreaterThan(0);
+  await chrome.context.close();
+});
+
 test('a press on a maru takes hold of that maru, not of a neighbour whose ring lies over it', async ({ page }) => {
   // Nine loose maru in a pile. Each can be pressed from well outside its rim (a ring 88 across
   // around a maru 28 across), so every maru lies inside the rings of its neighbours. A press on

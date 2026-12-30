@@ -8,6 +8,7 @@ import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import { BoardViewportProvider } from '@/components/marumaru/board-viewport';
 import { useStaysPut } from '@/components/marumaru/use-stays-put';
 import { fitBoardToScreen } from '@/layout/fit-board';
+import { shownAtAnotherSize } from '@/motion/styles';
 
 export function FitToScreen({ children }: { children: ReactNode }) {
   const { width, height } = useWindowDimensions();
@@ -23,6 +24,8 @@ export function FitToScreen({ children }: { children: ReactNode }) {
         style={[
           styles.board,
           { left: (width - viewport.width) / 2, top: (height - viewport.height) / 2, width: viewport.width, height: viewport.height, transform: [{ scale: viewport.scale }] },
+          // Safari would stretch a part that is kept as a picture of its own, and blur it (see motion/styles.ts).
+          viewport.scale !== 1 && shownAtAnotherSize,
         ]}
       >
         <BoardViewportProvider value={viewport}>{children}</BoardViewportProvider>
