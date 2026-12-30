@@ -6,14 +6,15 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BrandLogo } from '@/components/BrandLogo';
 import { CreatureArt } from '@/components/creature-art';
+import { FloatingBubble } from '@/components/floating-bubble';
 import { a11yLabel } from '@/i18n/a11y-label';
 import { getPhoneFrameLayout, shouldUsePhoneFrame } from '@/layout/phone-frame';
+import { BASE_PATH } from '@/site/address';
 
 const TEXT_BASE_COLOR = '#12334A';
 const TEXT_ACCENT_COLOR = '#0284C7';
 const WATER_COLOR = '#C6E8F4';
 const LATIN_FONT_FAMILY = 'Helvetica';
-const PLAYFUL_FONT_FAMILY = 'Noto Sans Japanese';
 const GRID = 8;
 const SECTION_CONTENT_WIDTH = GRID * 123;
 const RADIUS_XL = 24;
@@ -23,7 +24,6 @@ const HEADER_HEIGHT = 72;
 const PHONE_AREA_MARGIN_BOTTOM = GRID * 2;
 const COPYRIGHT_BLOCK_HEIGHT = 18 + GRID * 2;
 const COPYRIGHT_TEXT = '© 2026 nozomitaguchi';
-const BASE_PATH = __DEV__ ? '' : process.env.EXPO_BASE_URL ?? '';
 const PLAY_FRAME_VERSION = 'long-form-mode-v1';
 
 export default function PlayPage() {
@@ -110,14 +110,6 @@ export default function PlayPage() {
   );
 }
 
-function FloatingBubble({ size, left, top, opacity }: { size: number; left: `${number}%`; top: `${number}%`; opacity: number }) {
-  return (
-    <View style={[styles.floatingBubble, { width: size, height: size, borderRadius: size / 2, left, top, opacity }]}>
-      <View style={[styles.floatingBubbleShine, { width: size * 0.25, height: size * 0.25, borderRadius: size * 0.125 }]} />
-    </View>
-  );
-}
-
 function PlayClownfish({ style, testID }: { style: StyleProp<ViewStyle>; testID: string }) {
   return (
     <View style={[styles.playFish, styles.playClownfish, style]} testID={testID}>
@@ -152,18 +144,6 @@ const styles = StyleSheet.create({
   background: {
     ...StyleSheet.absoluteFillObject,
     overflow: 'hidden',
-  },
-  floatingBubble: {
-    position: 'absolute',
-    borderWidth: 6,
-    borderColor: 'rgba(125, 211, 252, 0.42)',
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-  },
-  floatingBubbleShine: {
-    position: 'absolute',
-    left: '22%',
-    top: '18%',
-    backgroundColor: 'rgba(255, 255, 255, 0.62)',
   },
   playFish: {
     position: 'absolute',

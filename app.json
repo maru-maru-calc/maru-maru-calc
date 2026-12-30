@@ -24,14 +24,16 @@
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false
     },
-    "web": {
-      "favicon": "./assets/favicon.png"
-    },
     "experiments": {
       "baseUrl": "/maru-maru-calc"
     },
     "plugins": [
-      "expo-router"
+      [
+        "expo-router",
+        {
+          "sitemap": false
+        }
+      ]
     ]
   }
 }

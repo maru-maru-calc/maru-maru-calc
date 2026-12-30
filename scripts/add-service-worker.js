@@ -22,7 +22,7 @@ const precachePaths = [
   ...listFiles('_expo'),
   ...listFiles('assets').filter((file) => !EXCLUDED_ASSETS.some((pattern) => pattern.test(file))),
   ...listFiles('icons'),
-  ...['manifest.webmanifest', 'favicon.png', 'apple-touch-icon.png'].filter((file) => fs.existsSync(path.join(distDir, file))),
+  ...['manifest.webmanifest', 'favicon.ico', 'favicon.png', 'apple-touch-icon.png'].filter((file) => fs.existsSync(path.join(distDir, file))),
 ].sort();
 
 // The version changes whenever a stored file changes, which is what makes browsers pick up a release.

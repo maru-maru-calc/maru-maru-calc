@@ -20,6 +20,7 @@ const NAVIGATION_TIMEOUT_MS = 4000;
 
 const toUrl = (path) => new URL(path, self.registration.scope).href;
 const PRECACHE_URLS = new Set(PRECACHE_PATHS.map(toUrl));
+const HASHED_NAME = /[.-][0-9a-f]{32}\.[a-z0-9]+$/;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -27,8 +28,9 @@ self.addEventListener('install', (event) => {
       const cache = await caches.open(CACHE_NAME);
       await Promise.all(
         [...PRECACHE_URLS].map(async (url) => {
-          // File names carry a content hash, so a copy kept by the previous version is still good.
-          const kept = url === toUrl(APP_SHELL_PATH) ? undefined : await caches.match(url);
+          // A file whose name carries a hash of what is in it cannot have changed: the previous
+          // version's copy is still good. The page, the icons and the manifest are fetched again.
+          const kept = HASHED_NAME.test(url) ? await caches.match(url) : undefined;
           if (kept) {
             await cache.put(url, kept);
             return;

@@ -5,7 +5,7 @@
 
 [まるまる電卓をひらく](https://maru-maru-calc.github.io/maru-maru-calc/)
 
-![まるまる電卓の画面。スマホの中で、まるを使った四則演算をあそんでいる様子。](public/ogp.png)
+![まるまる電卓。海の中で、まるが5つ入ったあわが、まるが8つ入ったうつわの上に浮かんでいる。](public/ogp/ja.jpg)
 
 ## まるまる電卓について
 
@@ -65,15 +65,37 @@ npm run export:web
 
 Web版はホーム画面に追加でき(`public/manifest.webmanifest`)、一度開けばオフラインでも遊べます。オフライン用のService Worker(`dist/sw.js`)は `scripts/service-worker.js` をもとに `npm run export:web` の最後で生成します。BGMは容量が大きいためオフライン保存の対象外で、オフライン時はBGMなしになります。
 
-Web版は1ページ構成(SPA)なので、`npm run export:web` の最後に `index.html` を `game.html` / `play.html` / `404.html` としてコピーしています。これで `/game` と `/play` が「404 Not Found」ではなく通常のページとして配信されます。
+### アドレスと、検索・共有での見え方
 
-パズルは 1 問ずつ自分のページを持っています(`/p/46` など)。SNS にアドレスを貼ったときに、その問題の絵がカードとして出るようにするためです。カードの絵(`public/ogp/puzzle-*.jpg`)はあらかじめ作ってリポジトリに入れてあり、`npm run export:web` の最後に 100 ページ分の HTML を書き出します。**パズルの内容やカードの描き方を変えたら、次を実行して、書き出されたファイルをコミットしてください**(忘れると `npm run test` が落ちて知らせます)。
+Web版は1ページ構成(SPA)ですが、検索エンジンや SNS は、配信された HTML をそのまま(アプリを動かさずに)読みます。そこで `npm run export:web` の最後に、`scripts/write-pages.mjs` がページごとの HTML を書き出します。題名、説明、共有カードの言葉はすべて `src/site/pages.mjs` に書いてあり、アプリの中でページを移ったときも同じものが使われます(`src/site/page-head.ts`)。
+
+| アドレス | 中身 |
+| --- | --- |
+| `/` | トップページ。見る人のブラウザの言語で出ます |
+| `/ja` `/en` `/zh-hans` `/zh-hant` `/ko` `/de` | 言語ごとのトップページ。ページの下のリンクからも移れます。以前の `/?lang=en` もここへ案内します |
+| `/play` | あそぶ画面(PC ではスマホの枠つき、スマホでは `/game` へ) |
+| `/puzzle` | パズル。だれかが作ったパズルは `/puzzle?m=…` |
+| `/p/46` | パズルの 46 番。SNS に貼ると、その問題の絵がカードに出ます |
+
+- スマホの共有ボタンは、開いているアドレスではなく、ページの中の `rel="canonical"` のアドレスを送ります。ページを足すときは `src/site/pages.mjs` に書き足して、そのページのアドレスが入るようにしてください。
+- ないアドレスには `404.html` が返り、アプリが「ページが見つかりません」を出します。`/EN` や `/puzzle.html` のような書き方のちがいだけなら、本来のページへ案内します。
+- 検索エンジン向けの一覧は `dist/sitemap.xml` です。
+
+絵は、あらかじめ作ってリポジトリに入れてあります。**元になるものを変えたら、作り直してコミットしてください。**
 
 ```sh
-npm run make:puzzle-cards
+npm run make:puzzle-cards   # パズルの内容やカードの描き方を変えたとき。public/ogp/puzzle-*.jpg(忘れると npm run test が落ちて知らせます)
+npm run make:site-pictures  # タブのアイコン、iPhone のホーム画面のアイコン、トップページの共有カード。public/favicon.*、apple-touch-icon.png、ogp/<言語>.jpg
 ```
 
-SNSやSlackで共有された時の表示用に、タイトル、description、OGP/Twitter Card、favicon、apple-touch-iconを設定しています。
+`make:site-pictures` のあとは、アイコンなら `scripts/write-pages.mjs` の `ICON_VERSION`、カードなら `src/site/pages.mjs` の `CARD_VERSION` を 1 つ上げます。ブラウザや SNS は、同じアドレスの絵を長く覚えているためです。Android などで使うアプリのアイコン(`public/icons/`)の元の絵は `assets/icon-marumaru.svg` です。
+
+書き出した結果は、次で GitHub Pages と同じように配信して確かめられます。
+
+```sh
+npm run export:web
+python3 scripts/serve-spa.py
+```
 
 ## YouTube 向けビルド(パズルだけ)
 

@@ -37,9 +37,6 @@ jobs:
       - name: Export web app
         run: npm run export:web
 
-      - name: Add SPA fallback
-        run: cp dist/index.html dist/404.html
-
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:

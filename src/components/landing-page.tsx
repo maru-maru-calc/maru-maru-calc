@@ -1,22 +1,26 @@
 import { createElement, useEffect, useRef, type ReactNode } from 'react';
 import { Asset } from 'expo-asset';
-import { useRouter } from 'expo-router';
+import { Link, useRouter } from 'expo-router';
 import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native';
 import type { TextStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BrandLogo } from '@/components/BrandLogo';
 import { CreatureArt } from '@/components/creature-art';
+import { FloatingBubble } from '@/components/floating-bubble';
 import { a11yLabel } from '@/i18n/a11y-label';
+import { PLAYFUL_FONT_FAMILY } from '@/layout/fonts';
 import { DESKTOP_MIN_WIDTH, shouldUsePhoneFrame } from '@/layout/phone-frame';
 import { usePrefersReducedMotion } from '@/layout/reduced-motion';
+import { BASE_PATH } from '@/site/address';
+import { LANGUAGE_PAGES, LANGUAGES } from '@/site/pages.mjs';
+import type { Language } from '@/site/pages.mjs';
 
 const TEXT_BASE_COLOR = '#12334A';
 const TEXT_ACCENT_COLOR = '#0284C7';
 const WATER_COLOR = '#C6E8F4';
 const PANEL_COLOR = 'rgba(246, 253, 255, 0.62)';
 const LATIN_FONT_FAMILY = 'Helvetica';
-const PLAYFUL_FONT_FAMILY = 'Noto Sans Japanese';
 const GRID = 8;
 const SECTION_CONTENT_WIDTH = GRID * 123;
 const RADIUS_LG = 16;
@@ -25,7 +29,6 @@ const RADIUS_PILL = 999;
 const COPYRIGHT_TEXT = '© 2026 nozomitaguchi';
 const LANDING_DESKTOP_MIN_WIDTH = 1100;
 const LANDING_FISH_WIDTH = 56;
-const BASE_PATH = __DEV__ ? '' : process.env.EXPO_BASE_URL ?? '';
 // Each video comes as MP4 (H.264), which every browser plays and which is far smaller for this
 // flat artwork, with the original WebM kept as a fallback.
 type VideoSource = { mp4: number; webm: number };
@@ -60,12 +63,8 @@ const modeDentakuPosterSource = require('../../assets/landing/mode-dentaku-poste
 const modeLongFormPosterSource = require('../../assets/landing/mode-long-form-poster.png');
 const modePuzzlePosterSource = require('../../assets/landing/mode-puzzle-poster.png');
 
-type LandingLocale = 'ja' | 'en' | 'zh-hans' | 'zh-hant' | 'ko' | 'de';
-
 const landingCopy = {
   ja: {
-    siteTitle: 'まるまる電卓 | すうじをさわる計算あそび',
-    siteDescription: 'まるをさわって、動かして。足し算から割り算まで、数を見た目で感じる子ども向け計算あそび。',
     heroTitleBefore: 'すうじ',
     heroTitleParticle: 'を',
     heroTitleJoiner: '',
@@ -119,8 +118,6 @@ const landingCopy = {
     underwaterSceneLabel: '水中の仕掛けのイメージ',
   },
   en: {
-    siteTitle: 'Marumaru Calculator | A hands-on math playground',
-    siteDescription: 'Touch, move, and discover numbers with little maru circles. A playful math experience for addition, subtraction, multiplication, and division.',
     heroTitleBefore: 'Touch',
     heroTitleParticle: '',
     heroTitleJoiner: ' ',
@@ -174,8 +171,6 @@ const landingCopy = {
     underwaterSceneLabel: 'An underwater play scene',
   },
   'zh-hans': {
-    siteTitle: 'Marumaru 计算器 | 可触摸的数学游戏',
-    siteDescription: '触摸、移动并观察小圆点的变化。通过加法、减法、乘法和除法来感受数字。',
     heroTitleBefore: '触摸',
     heroTitleParticle: '',
     heroTitleJoiner: '',
@@ -229,8 +224,6 @@ const landingCopy = {
     underwaterSceneLabel: '水中的互动场景',
   },
   'zh-hant': {
-    siteTitle: 'Marumaru 計算機 | 可以觸摸的數學遊戲',
-    siteDescription: '觸摸、移動並觀察小圓點的變化。透過加法、減法、乘法和除法來感受數字。',
     heroTitleBefore: '觸摸',
     heroTitleParticle: '',
     heroTitleJoiner: '',
@@ -284,8 +277,6 @@ const landingCopy = {
     underwaterSceneLabel: '水中的互動場景',
   },
   ko: {
-    siteTitle: 'Marumaru Calculator | 만지며 배우는 수학 놀이',
-    siteDescription: '작은 maru 원을 만지고 움직이며 숫자의 변화를 발견합니다. 덧셈, 뺄셈, 곱셈, 나눗셈을 놀이처럼 느껴 보세요.',
     heroTitleBefore: '숫자를',
     heroTitleParticle: '',
     heroTitleJoiner: ' ',
@@ -339,8 +330,6 @@ const landingCopy = {
     underwaterSceneLabel: '물속 놀이 장면',
   },
   de: {
-    siteTitle: 'Marumaru Calculator | Mathe zum Anfassen',
-    siteDescription: 'Berühre, bewege und entdecke Zahlen mit kleinen maru-Kreisen. Ein spielerisches Mathe-Erlebnis für Addition, Subtraktion, Multiplikation und Division.',
     heroTitleBefore: 'Zahlen',
     heroTitleParticle: '',
     heroTitleJoiner: ' ',
@@ -395,85 +384,18 @@ const landingCopy = {
   },
 } as const;
 
-function getPreferredLandingLocale(): LandingLocale {
-  if (Platform.OS !== 'web' || typeof navigator === 'undefined') {
-    return 'ja';
-  }
-
-  if (typeof window !== 'undefined') {
-    const queryLocale = new URLSearchParams(window.location.search).get('lang')?.toLowerCase();
-    const queryLocaleMap: Record<string, LandingLocale> = {
-      ja: 'ja',
-      en: 'en',
-      de: 'de',
-      ko: 'ko',
-      kr: 'ko',
-      zh: 'zh-hans',
-      'zh-cn': 'zh-hans',
-      'zh-sg': 'zh-hans',
-      'zh-hans': 'zh-hans',
-      'zh-hans-cn': 'zh-hans',
-      'zh-tw': 'zh-hant',
-      'zh-hk': 'zh-hant',
-      'zh-mo': 'zh-hant',
-      'zh-hant': 'zh-hant',
-      'zh-hant-tw': 'zh-hant',
-    };
-
-    if (queryLocale && queryLocaleMap[queryLocale]) {
-      return queryLocaleMap[queryLocale];
-    }
-  }
-
-  const languages = navigator.languages?.length ? navigator.languages : [navigator.language];
-
-  for (const language of languages) {
-    const normalizedLanguage = language.toLowerCase();
-
-    if (normalizedLanguage.startsWith('ja')) {
-      return 'ja';
-    }
-
-    if (normalizedLanguage.startsWith('ko')) {
-      return 'ko';
-    }
-
-    if (normalizedLanguage.startsWith('de')) {
-      return 'de';
-    }
-
-    if (normalizedLanguage.startsWith('zh-hant') || normalizedLanguage.startsWith('zh-tw') || normalizedLanguage.startsWith('zh-hk') || normalizedLanguage.startsWith('zh-mo')) {
-      return 'zh-hant';
-    }
-
-    if (normalizedLanguage.startsWith('zh')) {
-      return 'zh-hans';
-    }
-  }
-
-  return 'en';
-}
-
 // Marks a title as a real heading (h1/h2 on the web) so the page has an outline for assistive tech and search engines.
 function getHeadingProps(level: 1 | 2) {
   return { accessibilityRole: 'header' as const, 'aria-level': level };
 }
 
-export default function LandingPage() {
+/** The landing page in `language`. `address` is its own place on the site ("/en"; "/" where it goes by the browser's language). */
+export function LandingPage({ language, address }: { language: Language; address: `/${Language}` | '/' }) {
   const { width, height } = useWindowDimensions();
   const router = useRouter();
   const isCompact = width < LANDING_DESKTOP_MIN_WIDTH;
   const heroHeight = Math.max(600, Math.min(height * 0.82, 720));
-  const locale = getPreferredLandingLocale();
-  const copy = landingCopy[locale];
-
-  useEffect(() => {
-    if (Platform.OS === 'web' && typeof document !== 'undefined') {
-      document.documentElement.lang = locale;
-      document.title = copy.siteTitle;
-      document.querySelector('meta[name="description"]')?.setAttribute('content', copy.siteDescription);
-    }
-  }, [copy.siteDescription, copy.siteTitle, locale]);
+  const copy = landingCopy[language];
 
   const openApp = () => {
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
@@ -501,7 +423,7 @@ export default function LandingPage() {
         <HeroWaterScene compact={isCompact} />
         <SafeAreaView style={styles.heroSafe}>
           <View style={styles.heroTopBar}>
-            <Pressable accessibilityLabel={a11yLabel('maru maru calc logo')} accessibilityRole="link" onPress={() => router.push('/')} style={({ pressed }) => pressed && styles.pressedLogo}>
+            <Pressable accessibilityLabel={a11yLabel('maru maru calc logo')} accessibilityRole="link" onPress={() => router.push(address)} style={({ pressed }) => pressed && styles.pressedLogo}>
               <BrandLogo />
             </Pressable>
           </View>
@@ -597,7 +519,7 @@ export default function LandingPage() {
         </View>
       </View>
 
-      <PuzzleSection copy={copy} compact={isCompact} onPlay={() => router.push('/puzzle')} />
+      <PuzzleSection copy={copy} compact={isCompact} />
 
       <View style={[styles.finalSection, styles.decoratedSection]}>
         <LandingSectionAmbient variant="final" compact={isCompact} />
@@ -622,9 +544,27 @@ export default function LandingPage() {
         </View>
       </View>
       <View style={styles.footer}>
+        <LanguageLinks shown={language} />
         <Text style={styles.copyright}>{COPYRIGHT_TEXT}</Text>
       </View>
     </ScrollView>
+  );
+}
+
+/** The landing page's other languages, each called by its own name and each with an address of its own. */
+function LanguageLinks({ shown }: { shown: Language }) {
+  return (
+    <View role="navigation" aria-label="Language" style={styles.languageLinks} testID="landing-languages">
+      {LANGUAGES.map((language) => {
+        const { tag, ownName } = LANGUAGE_PAGES[language];
+        const isShown = language === shown;
+        return (
+          <Link key={language} href={`/${language}`} {...{ lang: tag }} aria-current={isShown ? 'true' : undefined} style={[styles.languageLink, isShown && styles.languageLinkShown]}>
+            {ownName}
+          </Link>
+        );
+      })}
+    </View>
   );
 }
 
@@ -644,14 +584,6 @@ function HeroWaterScene({ compact }: { compact: boolean }) {
       <LandingClownfish style={{ position: 'absolute', left: '9%', bottom: '26%', opacity: 0.58, transform: [{ rotate: '7deg' }] }} />
       <View style={styles.softWaterPatchLeft} />
       <View style={styles.softWaterPatchRight} />
-    </View>
-  );
-}
-
-function FloatingBubble({ size, left, top, opacity }: { size: number; left: `${number}%`; top: `${number}%`; opacity: number }) {
-  return (
-    <View style={[styles.floatingBubble, { width: size, height: size, borderRadius: size / 2, left, top, opacity }]}>
-      <View style={[styles.floatingBubbleShine, { width: size * 0.25, height: size * 0.25, borderRadius: size * 0.125 }]} />
     </View>
   );
 }
@@ -742,7 +674,7 @@ function FeatureCardBackground({ variant, compact }: { variant: FeatureCardVaria
   );
 }
 
-function CalculationModeSection({ copy, compact }: { copy: typeof landingCopy[LandingLocale]; compact: boolean }) {
+function CalculationModeSection({ copy, compact }: { copy: typeof landingCopy[Language]; compact: boolean }) {
   const reversePosterUri = Asset.fromModule(modeMarumaruPosterSource).uri;
   const forwardPosterUri = Asset.fromModule(modeDentakuPosterSource).uri;
   const longFormPosterUri = Asset.fromModule(modeLongFormPosterSource).uri;
@@ -796,7 +728,7 @@ function CalculationModeSection({ copy, compact }: { copy: typeof landingCopy[La
 }
 
 /** The way to the puzzle game: the same board as a puzzle for adults, with an entrance of its own. */
-function PuzzleSection({ copy, compact, onPlay }: { copy: typeof landingCopy[LandingLocale]; compact: boolean; onPlay: () => void }) {
+function PuzzleSection({ copy, compact }: { copy: typeof landingCopy[Language]; compact: boolean }) {
   const posterUri = Asset.fromModule(modePuzzlePosterSource).uri;
 
   return (
@@ -823,9 +755,11 @@ function PuzzleSection({ copy, compact, onPlay }: { copy: typeof landingCopy[Lan
             testID="mode-video-puzzle"
           />
         </View>
-        <Pressable accessibilityRole="button" onPress={onPlay} style={[styles.primaryButton, styles.puzzleButton]} testID="landing-puzzle-button">
-          <Text style={styles.primaryButtonText}>{copy.puzzleButton}</Text>
-        </Pressable>
+        <Link href="/puzzle" asChild>
+          <Pressable style={StyleSheet.flatten([styles.primaryButton, styles.puzzleButton])} testID="landing-puzzle-button">
+            <Text style={styles.primaryButtonText}>{copy.puzzleButton}</Text>
+          </Pressable>
+        </Link>
       </View>
     </View>
   );
@@ -897,7 +831,7 @@ function FeaturePenguinParent({ style }: { style: StyleProp<ViewStyle> }) {
   );
 }
 
-function FinalDescription({ copy, openApp, compact }: { copy: typeof landingCopy[LandingLocale]; openApp: () => void; compact: boolean }) {
+function FinalDescription({ copy, openApp, compact }: { copy: typeof landingCopy[Language]; openApp: () => void; compact: boolean }) {
   return (
     <View style={[styles.finalDescription, compact && styles.finalDescriptionCompact]}>
       <RubyLine
@@ -1229,18 +1163,6 @@ const styles = StyleSheet.create({
   },
   heroScene: {
     ...StyleSheet.absoluteFillObject,
-  },
-  floatingBubble: {
-    position: 'absolute',
-    borderWidth: 6,
-    borderColor: 'rgba(125, 211, 252, 0.42)',
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-  },
-  floatingBubbleShine: {
-    position: 'absolute',
-    left: '22%',
-    top: '18%',
-    backgroundColor: 'rgba(255, 255, 255, 0.62)',
   },
   softWaterPatchLeft: {
     position: 'absolute',
@@ -2070,6 +1992,27 @@ const styles = StyleSheet.create({
     paddingBottom: GRID * 4,
     alignItems: 'center',
     backgroundColor: WATER_COLOR,
+  },
+  languageLinks: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    maxWidth: SECTION_CONTENT_WIDTH,
+    marginBottom: GRID * 1.5,
+  },
+  languageLink: {
+    // Room for a finger, not just for the word.
+    paddingHorizontal: GRID * 1.5,
+    paddingVertical: GRID * 1.5,
+    color: 'rgba(18, 51, 74, 0.78)',
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '500',
+    fontFamily: PLAYFUL_FONT_FAMILY,
+  },
+  languageLinkShown: {
+    color: TEXT_BASE_COLOR,
+    fontWeight: '900',
   },
   copyright: {
     color: 'rgba(18, 51, 74, 0.68)',

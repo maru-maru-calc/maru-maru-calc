@@ -72,36 +72,14 @@ test('landing page presents the core copy and opens the app', async ({ page }) =
   await expect(page.getByLabel('まるまる電卓', { exact: true })).toBeVisible();
 });
 
-test('landing page switches copy for non-Japanese browser languages', async ({ browser }) => {
-  const context = await browser.newContext({ locale: 'en-US', viewport: { width: 390, height: 844 } });
-  const page = await context.newPage();
-  await page.goto('/');
-
-  await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
-  await expect(page.getByText('Touch numbers').first()).toBeVisible();
-  await expect(page.getByText('A hands-on math playground with little “maru” circles')).toBeVisible();
-
-  await context.close();
-});
-
-test('landing page copy can be forced with a query parameter', async ({ page }) => {
-  await page.goto('/?lang=en');
-
-  await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
-  await expect(page.getByText('Touch numbers').first()).toBeVisible();
-
-  await page.goto('/?lang=ja');
-
-  await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
-  await expect(page.getByText('すうじ').first()).toBeVisible();
-});
-
-test('landing page switches copy for Chinese, Korean, and German browser languages', async ({ browser }) => {
+test('landing page greets a visitor in the language of their browser, and says so to screen readers', async ({ browser }) => {
   const cases = [
-    { locale: 'zh-CN', text: '触摸数字' },
-    { locale: 'zh-TW', text: '觸摸數字' },
-    { locale: 'ko-KR', text: '숫자를 만져 보자' },
-    { locale: 'de-DE', text: 'Zahlen anfassen' },
+    { locale: 'en-US', lang: 'en', text: 'Touch numbers' },
+    { locale: 'fr-FR', lang: 'en', text: 'Touch numbers' },
+    { locale: 'zh-CN', lang: 'zh-Hans', text: '触摸数字' },
+    { locale: 'zh-TW', lang: 'zh-Hant', text: '觸摸數字' },
+    { locale: 'ko-KR', lang: 'ko', text: '숫자를 만져 보자' },
+    { locale: 'de-DE', lang: 'de', text: 'Zahlen anfassen' },
   ];
 
   for (const testCase of cases) {
@@ -109,11 +87,43 @@ test('landing page switches copy for Chinese, Korean, and German browser languag
     const page = await context.newPage();
     await page.goto('/');
 
-    await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
     await expect(page.getByText(testCase.text).first()).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('lang', testCase.lang);
 
     await context.close();
   }
+});
+
+test('landing page has an address in every language, and its footer leads to them', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
+  await expect(page.getByText('すうじ').first()).toBeVisible();
+
+  const languages = page.getByTestId('landing-languages').last();
+  await expect(languages.getByRole('link')).toHaveText(['日本語', 'English', '简体中文', '繁體中文', '한국어', 'Deutsch']);
+  await languages.getByRole('link', { name: 'English' }).click();
+  await expect(page).toHaveURL(/\/en$/);
+  await expect(page.getByText('Touch numbers').last()).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+
+  // Opened by its own address it is in that language whatever the browser's is, and the logo stays with it.
+  await page.goto('/de');
+  await expect(page.getByText('Zahlen anfassen').first()).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'de');
+  await page.getByLabel('まるまる電卓 トップページ').click();
+  await expect(page).toHaveURL(/\/de$/);
+});
+
+test('the older way to ask for a language leads to its page', async ({ page }) => {
+  await page.goto('/?lang=en');
+  await expect(page).toHaveURL(/\/en$/);
+  await expect(page.getByText('Touch numbers').first()).toBeVisible();
+
+  await page.goto('/?lang=kr');
+  await expect(page).toHaveURL(/\/ko$/);
+
+  await page.goto('/?lang=nothing');
+  await expect(page.getByText('すうじ').first()).toBeVisible();
 });
 
 test('desktop landing play button opens the framed play page in a new tab', async ({ browser }) => {
