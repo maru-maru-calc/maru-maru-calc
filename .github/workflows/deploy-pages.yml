@@ -37,6 +37,14 @@ jobs:
       - name: Export web app
         run: npm run export:web
 
+      # For the days around the move to the top of maru-maru-calc.github.io. The repository is
+      # renamed for it, and from that moment its files stand one step higher. With the whole site
+      # once more in a folder named like its address was, that address goes on working.
+      - name: Keep the old address through the renaming
+        run: |
+          cp -r dist site-copy
+          mv site-copy dist/maru-maru-calc
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
