@@ -1,5 +1,5 @@
 // The answer to a practice question: what the child types, and what the board does about it.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 
 import { LOOK_AT_MARU_MS, WRONG_ANSWERS_BEFORE_MARU } from '@/components/marumaru/constants';
@@ -83,7 +83,8 @@ export function usePracticeAnswer({
   // Counts the calculations that were acted out. One that is no longer the latest stops at its next step.
   const dentakuAutomationRunRef = useRef(0);
 
-  useEffect(() => {
+  // Before the next question is seen, not after: it would show with the last answer for a moment.
+  useLayoutEffect(() => {
     if (!dentakuPractice) {
       return;
     }
