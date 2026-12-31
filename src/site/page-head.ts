@@ -7,8 +7,7 @@
 import { PUZZLE_GAME_STAGES } from '@/game/puzzle-game';
 import { getA11yLocale } from '@/i18n/a11y-label';
 
-import { SITE_URL } from './address';
-import { getMissingPageTitle, getPage, getPageTags, LANGUAGE_PAGES } from './pages.mjs';
+import { getMissingPageTitle, getPage, getPageTags, LANGUAGE_PAGES, SITE_URL } from './pages.mjs';
 import { getVisitorLanguage } from './visitor-language';
 
 /** The numbered puzzles, as pages.mjs asks for them. */
@@ -28,7 +27,7 @@ export function setPageHead(path: string): () => void {
 
   document.documentElement.lang = page.isGame ? getA11yLocale() : page.lang;
   document.title = page.title;
-  for (const [kind, name, content] of getPageTags(page, SITE_URL)) {
+  for (const [kind, name, content] of getPageTags(page)) {
     setTag(kind, name, content);
   }
 

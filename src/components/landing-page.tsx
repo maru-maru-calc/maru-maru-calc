@@ -12,7 +12,6 @@ import { a11yLabel } from '@/i18n/a11y-label';
 import { PLAYFUL_FONT_FAMILY } from '@/layout/fonts';
 import { DESKTOP_MIN_WIDTH, shouldUsePhoneFrame } from '@/layout/phone-frame';
 import { usePrefersReducedMotion } from '@/layout/reduced-motion';
-import { BASE_PATH } from '@/site/address';
 import { LANGUAGE_PAGES, LANGUAGES } from '@/site/pages.mjs';
 import type { Language } from '@/site/pages.mjs';
 
@@ -400,17 +399,17 @@ export function LandingPage({ language, address }: { language: Language; address
   const openApp = () => {
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       if (!shouldUsePhoneFrame(width, height)) {
-        window.location.assign(`${BASE_PATH}/game`);
+        window.location.assign('/game');
         return;
       }
 
       if (width >= DESKTOP_MIN_WIDTH) {
-        window.open(`${BASE_PATH}/play`, '_blank', 'noopener,noreferrer');
+        window.open('/play', '_blank', 'noopener,noreferrer');
         return;
       }
 
       // Tablets get the framed, scaled-up game in the same tab.
-      window.location.assign(`${BASE_PATH}/play`);
+      window.location.assign('/play');
       return;
     }
 

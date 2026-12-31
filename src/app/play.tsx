@@ -9,7 +9,6 @@ import { CreatureArt } from '@/components/creature-art';
 import { FloatingBubble } from '@/components/floating-bubble';
 import { a11yLabel } from '@/i18n/a11y-label';
 import { getPhoneFrameLayout, shouldUsePhoneFrame } from '@/layout/phone-frame';
-import { BASE_PATH } from '@/site/address';
 
 const TEXT_BASE_COLOR = '#12334A';
 const TEXT_ACCENT_COLOR = '#0284C7';
@@ -90,7 +89,7 @@ export default function PlayPage() {
             <View style={styles.phoneSpeaker} />
             <View style={styles.phoneViewport}>
               {createElement('iframe', {
-                src: `${BASE_PATH}/game?preview=${PLAY_FRAME_VERSION}`,
+                src: `/game?preview=${PLAY_FRAME_VERSION}`,
                 title: a11yLabel('maru maru calc playable web app'),
                 'data-testid': 'play-frame',
                 style: {

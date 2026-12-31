@@ -4,12 +4,11 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { PUZZLE_GAME_STAGES } from '@/game/puzzle-game';
-import { chooseLanguage, findPageMeant, getPage, getPageTags, LANGUAGE_PAGES, LANGUAGES, readLanguage } from '@/site/pages.mjs';
+import { chooseLanguage, findPageMeant, getPage, getPagePaths, getPageTags, LANGUAGE_PAGES, LANGUAGES, OLD_SITE_PATH, readLanguage, SITE_URL } from '@/site/pages.mjs';
 
 // Three folders up from this file; where a test runner gives no `__dirname`, the folder it was started in, which is the project's.
 const projectDir = typeof __dirname === 'string' ? path.resolve(__dirname, '..', '..', '..') : process.cwd();
 const puzzles = PUZZLE_GAME_STAGES.map((stage) => ({ goal: stage.target, bubbles: stage.bubbleCounts }));
-const SITE_URL = 'https://example.com/calc/';
 
 function getPageAt(place: string) {
   const page = getPage(place, { puzzles });
@@ -25,7 +24,7 @@ function getShownLength(text: string) {
 }
 
 const listedPlaces = ['/', ...LANGUAGES.map((language) => `/${language}`), '/puzzle'];
-const allPlaces = [...listedPlaces, '/play', '/game', ...puzzles.map((_puzzle, index) => `/p/${index + 1}`)];
+const allPlaces = getPagePaths(puzzles);
 
 describe('what the pages of the site say about themselves', () => {
   it('has a title that fits and says which site it is, and a description neither empty nor cut off', () => {
@@ -89,7 +88,7 @@ describe('what the pages of the site say about themselves', () => {
 
   it('writes one tag of each kind, with whole addresses', () => {
     for (const place of allPlaces) {
-      const tags = getPageTags(getPageAt(place), SITE_URL);
+      const tags = getPageTags(getPageAt(place));
       expect(new Set(tags.map(([kind, name]) => `${kind} ${name}`)).size).toBe(tags.length);
       const contents = Object.fromEntries(tags.map(([, name, content]) => [name, content]));
       expect(contents.canonical).toBe(contents['og:url']);
@@ -132,6 +131,17 @@ describe('the page somebody meant', () => {
     ];
     for (const [address, place] of cases) {
       expect(findPageMeant(address, { puzzles }), address).toBe(place);
+    }
+  });
+
+  it('is found by its address from before the site moved', () => {
+    expect(findPageMeant(OLD_SITE_PATH, { puzzles })).toBe('/');
+    for (const place of allPlaces) {
+      expect(findPageMeant(`${OLD_SITE_PATH}${place}`, { puzzles }), place).toBe(place);
+    }
+    expect(findPageMeant(`${OLD_SITE_PATH}/EN.html`, { puzzles })).toBe('/en');
+    for (const address of [`${OLD_SITE_PATH}/nope`, `${OLD_SITE_PATH}s/puzzle`, `/x${OLD_SITE_PATH}/puzzle`]) {
+      expect(findPageMeant(address, { puzzles }), address).toBeUndefined();
     }
   });
 

@@ -24,9 +24,6 @@
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false
     },
-    "experiments": {
-      "baseUrl": "/maru-maru-calc"
-    },
     "plugins": [
       [
         "expo-router",

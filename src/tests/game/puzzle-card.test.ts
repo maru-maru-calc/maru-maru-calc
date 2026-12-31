@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { getPuzzleCard, getPuzzleCardFileName, getPuzzleLine, getPuzzlePage, getSitePath, getSolvedCardFileName, PUZZLE_CARD_PANEL, readPuzzlePage, readRequestedPuzzle } from '@/components/puzzle/puzzle-card';
+import { getPuzzleCard, getPuzzleCardFileName, getPuzzleLine, getPuzzlePage, getSolvedCardFileName, PUZZLE_CARD_PANEL, readPuzzlePage, readRequestedPuzzle } from '@/components/puzzle/puzzle-card';
 import { createMadePuzzleStage } from '@/game/made-puzzle';
 import { PUZZLE_GAME_STAGES } from '@/game/puzzle-game';
 import { RESULT_CARD_HEIGHT, RESULT_CARD_WIDTH } from '@/game/result-card';
@@ -95,33 +95,21 @@ describe('the puzzle in one line, for the message its address is posted with', (
 });
 
 describe('the page of one puzzle', () => {
-  it('is read from the path it is served at, with or without the site\'s own path before it', () => {
-    expect(readPuzzlePage('/maru-maru-calc/p/46', 100)).toBe(46);
+  it('is read from the path it is served at', () => {
+    expect(readPuzzlePage('/p/46', 100)).toBe(46);
     expect(readPuzzlePage('/p/1', 100)).toBe(1);
-    expect(readPuzzlePage('/maru-maru-calc/p/100', 100)).toBe(100);
-    expect(readPuzzlePage('/maru-maru-calc/p/46/', 100)).toBe(46);
+    expect(readPuzzlePage('/p/100', 100)).toBe(100);
+    expect(readPuzzlePage('/p/46/', 100)).toBe(46);
     expect(readPuzzlePage('/p/007', 100)).toBe(7);
     // What a shared address ends in is read back as the same puzzle.
-    expect(readPuzzlePage(`/maru-maru-calc/${getPuzzlePage(83)}`, 100)).toBe(83);
+    expect(readPuzzlePage(`/${getPuzzlePage(83)}`, 100)).toBe(83);
   });
 
   it('is none on any other page, or for a puzzle there is not', () => {
-    for (const pathname of ['', '/', '/puzzle', '/maru-maru-calc/puzzle', '/p', '/p/', '/p/0', '/p/101', '/p/-3', '/p/4.5', '/p/abc', '/p/46/x', '/p/99999', '/xp/46x', '/P/46', '/maru-maru-calc/play']) {
+    for (const pathname of ['', '/', '/puzzle', '/p', '/p/', '/p/0', '/p/101', '/p/-3', '/p/4.5', '/p/abc', '/p/46/x', '/p/99999', '/xp/46x', '/P/46', '/play']) {
       expect(readPuzzlePage(pathname, 100)).toBe(undefined);
     }
     expect(readPuzzlePage('/p/46', 0)).toBe(undefined);
-  });
-
-  it('and the game\'s page both give the site\'s own path, which every shared address starts from', () => {
-    expect(getSitePath('/maru-maru-calc/puzzle')).toBe('/maru-maru-calc/');
-    expect(getSitePath('/maru-maru-calc/p/46')).toBe('/maru-maru-calc/');
-    expect(getSitePath('/maru-maru-calc/p/46/')).toBe('/maru-maru-calc/');
-    expect(getSitePath('/maru-maru-calc/puzzle/')).toBe('/maru-maru-calc/');
-    // Served at the top of a site, as while the app is developed.
-    expect(getSitePath('/puzzle')).toBe('/');
-    expect(getSitePath('/p/7')).toBe('/');
-    // A site that happens to be called "p" is not a puzzle's page.
-    expect(getSitePath('/p/puzzle')).toBe('/p/');
   });
 });
 

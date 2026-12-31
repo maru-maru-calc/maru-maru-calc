@@ -3,7 +3,7 @@
 **すうじをさわろう。**  
 "まる"をさわって、動かして。式を見て、答えて。足し算から割り算、九九まで、数を見た目で感じる子ども向け計算あそびです。
 
-[まるまる電卓をひらく](https://maru-maru-calc.github.io/maru-maru-calc/)
+[まるまる電卓をひらく](https://maru-maru-calc.github.io/)
 
 ![まるまる電卓。海の中で、まるが5つ入ったあわが、まるが8つ入ったうつわの上に浮かんでいる。](public/ogp/ja.jpg)
 
@@ -39,7 +39,7 @@
 
 ## 公開ページ
 
-https://maru-maru-calc.github.io/maru-maru-calc/
+https://maru-maru-calc.github.io/
 
 ## 開発
 
@@ -61,7 +61,7 @@ npm run export:web
 
 ## GitHub Pages
 
-`main` ブランチへpushすると、GitHub ActionsでWeb版をエクスポートしてGitHub Pagesへデプロイします。
+`main` ブランチへpushすると、GitHub ActionsでWeb版をエクスポートしてGitHub Pagesへデプロイします。リポジトリの名前 `maru-maru-calc.github.io` が、そのまま公開のアドレスになっています。名前を変えるとアドレスも変わるので、変えないでください。
 
 Web版はホーム画面に追加でき(`public/manifest.webmanifest`)、一度開けばオフラインでも遊べます。オフライン用のService Worker(`dist/sw.js`)は `scripts/service-worker.js` をもとに `npm run export:web` の最後で生成します。BGMは容量が大きいためオフライン保存の対象外で、オフライン時はBGMなしになります。
 
@@ -79,7 +79,8 @@ Web版は1ページ構成(SPA)ですが、検索エンジンや SNS は、配信
 
 - スマホの共有ボタンは、開いているアドレスではなく、ページの中の `rel="canonical"` のアドレスを送ります。ページを足すときは `src/site/pages.mjs` に書き足して、そのページのアドレスが入るようにしてください。
 - ないアドレスには `404.html` が返り、アプリが「ページが見つかりません」を出します。`/EN` や `/puzzle.html` のような書き方のちがいだけなら、本来のページへ案内します。
-- 検索エンジン向けの一覧は `dist/sitemap.xml` です。
+- 検索エンジン向けの一覧は `dist/sitemap.xml` で、その場所を `dist/robots.txt` が教えます。
+- 2026年の終わりまで、サイトは `/maru-maru-calc/` の下にありました。前に貼られたリンクが切れないように、`scripts/write-old-addresses.mjs` が前のアドレスすべてに、同じページへ案内するページを書き出します。`public/maru-maru-calc/` にあるのは、前のアドレスのためだけのファイルです(以前の共有カードの絵と、前のオフライン保存を片づける Service Worker)。
 
 絵は、あらかじめ作ってリポジトリに入れてあります。**元になるものを変えたら、作り直してコミットしてください。**
 
@@ -89,8 +90,6 @@ npm run make:site-pictures  # タブのアイコン、iPhone のホーム画面�
 ```
 
 `make:site-pictures` のあとは、アイコンなら `scripts/write-pages.mjs` の `ICON_VERSION`、カードなら `src/site/pages.mjs` の `CARD_VERSION` を 1 つ上げます。ブラウザや SNS は、同じアドレスの絵を長く覚えているためです。Android などで使うアプリのアイコン(`public/icons/`)の元の絵は `assets/icon-marumaru.svg` です。
-
-`public/ogp.png` は以前の共有カードの絵です。新しいカードには使いませんが、前に貼られたリンクがいまも読みに来るので、消さずに残しています。
 
 書き出した結果は、次で GitHub Pages と同じように配信して確かめられます。
 
@@ -109,7 +108,7 @@ npm run export:youtube
 
 `dist-youtube/` にできるのがアップロード用の一式です(`dist-youtube-raw/` は途中の出力)。
 
-- 入口は `src/youtube/entry.tsx` です。ルーターも学習アプリも入りません。どちらのアプリを作るかは `metro.config.js` が決めます
+- 入口は `src/youtube/entry.tsx` です。ルーターも学習アプリも入りません。どちらのアプリを作るかは `metro.config.js` が、ファイルの場所の書き方は `app.config.js` が決めます
 - セーブ・一時停止・音のオン/オフは YouTube の SDK に従います(`src/youtube/youtube-host.ts`)。ブラウザの保存領域は使いません
 - `scripts/build-youtube.js` が、YouTube の決まり(SDK を最初に読む、パスは相対、ファイル名に使える文字、容量)を確かめ、破っていれば失敗します
 

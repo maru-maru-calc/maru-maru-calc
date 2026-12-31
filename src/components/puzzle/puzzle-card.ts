@@ -119,7 +119,7 @@ export function getPuzzlePage(number: number) {
   return `p/${number}`;
 }
 
-/** The puzzle a page's path names ("/maru-maru-calc/p/46"), if it is one of the `count` puzzles. */
+/** The puzzle a page's path names ("/p/46"), if it is one of the `count` puzzles. */
 export function readPuzzlePage(pathname: string, count: number): number | undefined {
   const text = /\/p\/([0-9]{1,4})\/?$/.exec(pathname)?.[1];
   if (text === undefined) {
@@ -127,14 +127,6 @@ export function readPuzzlePage(pathname: string, count: number): number | undefi
   }
   const number = Number(text);
   return number >= 1 && number <= count ? number : undefined;
-}
-
-/**
- * The site's own path, with the "/" that ends it, from the path of one of the puzzle game's
- * pages: "/maru-maru-calc/puzzle" and "/maru-maru-calc/p/46" both give "/maru-maru-calc/".
- */
-export function getSitePath(pathname: string) {
-  return `${pathname.replace(/\/(?:puzzle|p\/[0-9]+)\/?$/, '').replace(/\/$/, '')}/`;
 }
 
 /**

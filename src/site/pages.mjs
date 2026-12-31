@@ -10,9 +10,15 @@
 //     another without loading it. (A phone's share button sends the address written there.)
 // It is plain JavaScript because the first of them runs without a build.
 
-/** Where the site is. The path under it is `experiments.baseUrl` in app.json. */
-export const SITE_ORIGIN = 'https://maru-maru-calc.github.io';
+/** The site's address, with the "/" at its end. */
+export const SITE_URL = 'https://maru-maru-calc.github.io/';
 export const SITE_NAME = 'まるまる電卓';
+
+/**
+ * Where the site stood until the end of 2026: every path had this before it. Links from then
+ * are still about, and still lead to their pages (scripts/write-old-addresses.mjs).
+ */
+export const OLD_SITE_PATH = '/maru-maru-calc';
 
 /**
  * Counts up when a picture for link cards is drawn again: places that show links keep a picture
@@ -219,6 +225,11 @@ function getNumberedPuzzlePage(number, { goal, bubbles }) {
   };
 }
 
+/** The paths of all pages of the site. @param {readonly unknown[]} puzzles The numbered puzzles. */
+export function getPagePaths(puzzles) {
+  return ['/', ...LANGUAGES.map((language) => `/${language}`), '/play', '/game', '/puzzle', ...puzzles.map((_puzzle, index) => `/p/${index + 1}`)];
+}
+
 /**
  * The page at a path of the site ("/", "/en", "/puzzle", "/p/46"), or undefined where there is none.
  *
@@ -259,8 +270,8 @@ export function getMissingPageTitle(language) {
 
 /**
  * The page somebody meant by an address that is only written a little differently: with ".html"
- * or "/" at its end, in capitals, with another name of a language, or cut short ("/p" of "/p/46").
- * Undefined when no page is near.
+ * or "/" at its end, in capitals, with another name of a language, cut short ("/p" of "/p/46"),
+ * or as it was before the site moved. Undefined when no page is near.
  *
  * @param {string} path
  * @param {{ puzzles: readonly PuzzleOnPage[] }} site
@@ -268,6 +279,9 @@ export function getMissingPageTitle(language) {
  */
 export function findPageMeant(path, { puzzles }) {
   let meant = path.toLowerCase().replace(/\/{2,}/g, '/').replace(/\/$/, '').replace(/\.html?$/, '');
+  if (`${meant}/`.startsWith(`${OLD_SITE_PATH}/`)) {
+    meant = meant.slice(OLD_SITE_PATH.length);
+  }
   if (meant === '' || meant === '/index' || meant === '/landing') {
     meant = '/';
   } else if (meant === '/p') {
@@ -287,12 +301,11 @@ export function findPageMeant(path, { puzzles }) {
  * [what it is, its name, its content].
  *
  * @param {Page} page
- * @param {string} siteUrl The site's address, with the "/" at its end.
  * @returns {Array<['name' | 'property' | 'rel', string, string]>}
  */
-export function getPageTags(page, siteUrl) {
-  const address = siteUrl + page.canonicalPath.slice(1);
-  const picture = `${siteUrl}${page.picture.file}?v=${CARD_VERSION}`;
+export function getPageTags(page) {
+  const address = SITE_URL + page.canonicalPath.slice(1);
+  const picture = `${SITE_URL}${page.picture.file}?v=${CARD_VERSION}`;
   return [
     ['name', 'description', page.description],
     ['name', 'robots', 'max-image-preview:large'],

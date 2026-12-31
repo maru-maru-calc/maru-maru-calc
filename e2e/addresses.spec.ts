@@ -18,8 +18,8 @@ function readHead(page: Page) {
 test('the title and the address to send go along from page to page', async ({ page }) => {
   await page.goto('/');
   await expect(page).toHaveTitle('まるまる電卓｜すうじをさわる、子ども向けの計算あそび');
-  const home = (await readHead(page)).canonical;
-  expect(home).toMatch(/^https:\/\/maru-maru-calc\.github\.io\/(?:.*\/)?$/);
+  const home = 'https://maru-maru-calc.github.io/';
+  expect((await readHead(page)).canonical).toBe(home);
 
   await page.getByTestId('landing-puzzle-button').click();
   await expect(page).toHaveTitle('数をつくるパズル100問｜まるまる電卓');
@@ -90,6 +90,29 @@ test('an address written a little differently leads to the page that was meant',
   }
 });
 
+// Until the end of 2026 the site stood one step lower on its host.
+test('an address from before the site moved leads to the same page, with all that was in it', async ({ page }) => {
+  for (const [address, place] of [
+    ['/maru-maru-calc/', /:\d+\/$/],
+    ['/maru-maru-calc/?lang=en', /:\d+\/en$/],
+    ['/maru-maru-calc/ko', /:\d+\/ko$/],
+    ['/maru-maru-calc/play', /:\d+\/game$/],
+    ['/maru-maru-calc/p/46', /:\d+\/p\/46$/],
+    ['/maru-maru-calc/PUZZLE.html', /:\d+\/puzzle$/],
+    ['/maru-maru-calc/puzzle?m=2.3.4-14', /:\d+\/puzzle\?m=2\.3\.4-14$/],
+  ] as const) {
+    await page.goto(address);
+    await expect(page, address).toHaveURL(place);
+    await expect(page.getByTestId('missing-page')).toHaveCount(0);
+  }
+  await expect(page.getByTestId('stage-goal-target')).toHaveText('14');
+
+  await page.goto('/maru-maru-calc/puzzle?p=46&x=1#somewhere');
+  await expect(page.getByTestId('stage-goal-number')).toHaveText('#46');
+  await page.goto('/maru-maru-calc/nope');
+  await expect(page.getByTestId('missing-page')).toBeVisible();
+});
+
 // What a search engine or a place that shows links gets: the page as it is served, not run. Only
 // the exported site has it (`npm run export:web`, then `python3 scripts/serve-spa.py`); the
 // development server serves one bare page for every address.
@@ -132,7 +155,18 @@ test('every page is served with a head of its own', async ({ request }) => {
   expect(missingHtml).toContain('<meta name="robots" content="noindex" />');
   expect(missingHtml).not.toContain('rel="canonical"');
 
+  // An old address says which page it was, and has that page's card.
+  for (const [address, , title, place, picture] of cases) {
+    const html = await (await request.get(`/maru-maru-calc${address}`)).text();
+    expect(html, address).toContain(`<title>${title}</title>`);
+    expect(html, address).toContain(`<link rel="canonical" href="${site}${place}" />`);
+    expect(html, address).toContain(`<meta property="og:image" content="${site}${picture}?v=`);
+    expect((await request.get(`/maru-maru-calc/${picture}`)).status(), picture).toBe(200);
+  }
+  expect((await request.get('/maru-maru-calc/ogp.png')).status()).toBe(200);
+
   // The list for search engines names pages by the addresses they go by, and only pages there are.
+  expect(await (await request.get('/robots.txt')).text()).toContain(`Sitemap: ${site}sitemap.xml`);
   const listed = [...(await (await request.get('/sitemap.xml')).text()).matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1]);
   expect(listed).toHaveLength(8);
   for (const address of listed) {

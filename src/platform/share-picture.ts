@@ -1,7 +1,6 @@
 // A picture drawn by the game and handed to the device's own "share" (a phone's share sheet), or
 // saved as a file where the browser cannot share pictures. Web only: nothing here runs without a
 // document, and YouTube's build does not include it (its rules allow no way out of the game).
-import { getSitePath } from '@/components/puzzle/puzzle-card';
 import { RESULT_CARD_HEIGHT, RESULT_CARD_WIDTH } from '@/game/result-card';
 import { getA11yLocale } from '@/i18n/a11y-label';
 import type { A11yLocale } from '@/i18n/a11y-label';
@@ -41,7 +40,7 @@ export async function preparePictureShare(
   if (!context) {
     return undefined;
   }
-  const address = `${window.location.origin}${getSitePath(window.location.pathname)}${page}`;
+  const address = `${window.location.origin}/${page}`;
   const message = line === undefined ? undefined : `${line}  ${SHARE_TAGS[getA11yLocale()]}`;
   draw(context);
 

@@ -8,7 +8,6 @@ import { AppState, Platform, StyleSheet, View } from 'react-native';
 
 import { BgmControlContext } from '@/audio/bgm-control';
 import { isSoundMuted, loadStoredSoundMuted, setSoundMuted, useIsSoundMuted } from '@/audio/sound-settings';
-import { BASE_PATH } from '@/site/address';
 import { setPageHead } from '@/site/page-head';
 
 const BGM_VOLUME = 0.28;
@@ -45,7 +44,7 @@ export default function RootLayout() {
     }
 
     const register = () => {
-      navigator.serviceWorker.register(`${BASE_PATH}/sw.js`, { scope: `${BASE_PATH}/` }).catch(() => {
+      navigator.serviceWorker.register('/sw.js').catch(() => {
         // Without it the app still works; it just cannot open offline.
       });
     };

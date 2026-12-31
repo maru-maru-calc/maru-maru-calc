@@ -7,7 +7,7 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "export:web": "expo export --platform web --output-dir dist && node scripts/write-pages.mjs && node scripts/add-service-worker.js",
+    "export:web": "expo export --platform web --output-dir dist && node scripts/write-pages.mjs && node scripts/write-old-addresses.mjs && node scripts/add-service-worker.js",
     "export:youtube": "MARUMARU_TARGET=youtube expo export --platform web --output-dir dist-youtube-raw && node scripts/build-youtube.js",
     "e2e": "playwright test",
     "make:puzzle-cards": "playwright test --config scripts/puzzle-link-cards/playwright.config.ts",

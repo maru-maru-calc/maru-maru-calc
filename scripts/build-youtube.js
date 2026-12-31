@@ -18,7 +18,7 @@ const path = require('path');
 const projectRoot = path.join(__dirname, '..');
 const rawDir = path.join(projectRoot, 'dist-youtube-raw');
 const outDir = path.join(projectRoot, 'dist-youtube');
-const basePath = require(path.join(projectRoot, 'app.json')).expo.experiments.baseUrl;
+const { YOUTUBE_BASE_PATH } = require(path.join(projectRoot, 'app.config.js'));
 
 const SDK_URL = 'https://www.youtube.com/game_api/v1';
 const MIB = 1024 * 1024;
@@ -53,14 +53,14 @@ function fail(message) {
 if (!fs.existsSync(path.join(rawDir, 'index.html'))) {
   fail(`${path.relative(projectRoot, rawDir)}/index.html is missing. Run "npm run export:youtube".`);
 }
-if (typeof basePath !== 'string' || !basePath.startsWith('/')) {
-  fail('app.json has no experiments.baseUrl to take out of the bundle.');
+const exportedPage = fs.readFileSync(path.join(rawDir, 'index.html'), 'utf8');
+if (!exportedPage.includes(`"${YOUTUBE_BASE_PATH}/`)) {
+  fail(`the export was not made for the path ${YOUTUBE_BASE_PATH}. Run "npm run export:youtube".`);
 }
 
-// The exported page and code address everything from the web app's base path. Here the same
-// files sit next to the page, so that path becomes "here".
-const escapedBase = basePath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const makeRelative = (text) => text.replace(new RegExp(`(["'\`(=])${escapedBase}(?=[/"'\`])`, 'g'), '$1.');
+// The exported page and code address everything from the path the build was made for
+// (app.config.js). Here the same files sit next to the page, so that path becomes "here".
+const makeRelative = (text) => text.replace(new RegExp(`(["'\`(=])${YOUTUBE_BASE_PATH}(?=[/"'\`])`, 'g'), '$1.');
 
 fs.rmSync(outDir, { recursive: true, force: true });
 const copied = [];
@@ -86,7 +86,7 @@ for (const file of listFiles(rawDir)) {
 
 // The page: the exported one, with YouTube's SDK put before everything else and the web app's
 // own links (icon, manifest) taken out.
-let page = makeRelative(fs.readFileSync(path.join(rawDir, 'index.html'), 'utf8'));
+let page = makeRelative(exportedPage);
 page = page
   // The game shows no words, not even to a browser without JavaScript (which could not run it anyway).
   .replace(/<noscript>[\s\S]*?<\/noscript>/g, '')
@@ -140,8 +140,8 @@ for (const reference of page.matchAll(/\b(?:src|href)="([^"]*)"/g)) {
 
 for (const file of files.filter((name) => name.endsWith('.js'))) {
   const code = fs.readFileSync(path.join(outDir, file), 'utf8');
-  if (code.includes(basePath)) {
-    problems.push(`${file} still mentions the web app's path ${basePath}.`);
+  if (code.includes(YOUTUBE_BASE_PATH)) {
+    problems.push(`${file} still mentions the path the build was made for, ${YOUTUBE_BASE_PATH}.`);
   }
   // Every asset the code names must be in the bundle under that very name.
   for (const location of new Set([...code.matchAll(/httpServerLocation:"([^"]+)"/g)].map((match) => match[1]))) {
